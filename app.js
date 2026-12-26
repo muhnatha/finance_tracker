@@ -77,7 +77,7 @@
     dlg.innerHTML = `<form class="stack" novalidate><h2 id="dlgtitle">${h(f.title)}</h2>${f.intro ? `<p class="soft">${h(f.intro)}</p>` : ''}
       ${f.fields.map(x => `<div>${FIELD[x.type](x)}${x.hint && x.type !== 'check' ? `<span class="hint">${h(x.hint)}</span>` : ''}${x.quick ? `<div class="chips">${x.quick.map(([t, v]) => `<button type="button" data-fill="${v}" data-to="f-${x.id}">${h(t)}</button>`).join('')}</div>` : ''}</div>`).join('')}
       <p id="formerr" class="bad" role="alert" hidden></p>
-      <div class="row"><button class="main" id="formsave">${h(f.save || 'Save')}</button><button type="button" id="formclose">Cancel</button>${f.remove ? '<button type="button" class="text bad" id="formdel">Delete</button>' : ''}</div></form>`;
+      <div class="row"><button class="main" id="formsave">${h(f.save || 'Save')}</button><button type="button" id="formclose">Cancel</button>${f.remove ? `<button type="button" class="text bad" id="formdel">${h(f.removeText || 'Delete')}</button>` : ''}</div></form>`;
     if (!dlg.open) dlg.showModal();
     dlg.scrollTop = 0;
     const first = dlg.querySelector('input.money') || dlg.querySelector('input');
@@ -232,6 +232,21 @@
         remove: v && (() => change('inv', id, null, `${v.name} deleted`)),
       });
     },
+    plan(id) {
+      const v = data.inv.find(x => x.id === id), p = v.plan;
+      const set = (plan, said) => { const old = raw('inv', id); return save([['inv', id, { ...old, plan }]], said, () => save([['inv', id, { ...old, plan: old.plan || null }]], 'Put back')); };
+      openForm({
+        kind: ['plan', id], title: p ? `Change the plan for ${v.name}` : `Invest in ${v.name} regularly`, intro: 'When each one is due you’ll be asked to confirm it, so a missed transfer never gets counted.',
+        fields: [
+          { id: 'amount', type: 'money', label: 'Amount each time', value: p?.amount },
+          { id: 'every', type: 'chips', label: 'How often', options: [['month', 'Every month'], ['week', 'Every week']], value: p?.every || 'month' },
+          { id: 'next', type: 'date', label: 'Next one is on', value: p?.next, future: true, hint: 'Pick the first one you haven’t entered yet.' },
+        ],
+        submit: o => set({ amount: o.amount, every: o.every, next: o.next, day: p && p.next === o.next ? p.day : Number(o.next.slice(8)) }, 'Plan saved'),
+        remove: p && (() => set(null, 'Plan stopped. What you’ve already put in stays.')),
+        removeText: 'Stop plan',
+      });
+    },
     value(id) {
       const v = data.inv.find(x => x.id === id), p = L.progress(v);
       addTo(id, 'values', {
@@ -272,7 +287,21 @@
     });
   }
 
+  // Record or skip every date of a plan that has come round.
+  function settlePlan(id, record) {
+    const v = data.inv.find(x => x.id === id), due = L.planDue(v.plan, L.localDay()), old = raw('inv', id);
+    if (!due.dates.length) return;
+    const rec = { ...old, plan: { ...v.plan, next: due.next } };
+    if (record) rec.moves = [...(old.moves || []), ...due.dates.map((d, i) => ({ id: newId(), amount: v.plan.amount, date: d, at: Date.now() + i }))];
+    return save([['inv', id, rec]], record ? `${money(L.round(v.plan.amount * due.dates.length))} added to ${v.name}` : 'Skipped', () => save([['inv', id, old]], 'Put back'));
+  }
+
   // ---------- views ----------
+  const planBox = v => {
+    const n = L.planDue(v.plan, L.localDay()).dates;
+    if (!n.length) return '';
+    return `<div class="due"><p><b>${h(v.name)}</b>: ${n.length === 1 ? `did ${h(money(v.plan.amount))} go in on ${h(date(n[0]))}?` : `did ${n.length} payments of ${h(money(v.plan.amount))} go in, from ${h(date(n[0]))} to ${h(date(n.at(-1)))}?`}</p><div class="row"><button class="main" data-settle="1" data-id="${h(v.id)}">${n.length === 1 ? 'Yes, record it' : `Yes, record all ${n.length}`}</button><button data-settle="" data-id="${h(v.id)}">${n.length === 1 ? 'Skip it' : 'Skip them'}</button></div></div>`;
+  };
   const bars = (rows, colour) => {
     const max = Math.max(...rows.map(r => r.amount), 1);
     return `<ul class="bars">${rows.map(r => `<li><span>${h(r.cat)}</span><span class="amt">${h(money(r.amount))}</span><span class="track"><i style="width:${(r.amount / max) * 100}%;background:var(--${colour})"></i></span></li>`).join('')}</ul>`;
@@ -308,6 +337,7 @@
       return `<section class="field"><div class="band hero"><div><h1 class="soft" style="font:500 17px/1.4 Inter,sans-serif">Everything you have</h1><p class="big">${h(money(t.all))}</p></div>
         <div>${pos.length ? `<div class="seg" role="img" aria-label="${h(pos.map(p => `${p[0]} ${money(p[1])}`).join(', '))}">${pos.map(p => `<i style="flex:${p[1]};background:var(--${p[2]})" title="${h(p[0] + ' ' + money(p[1]))}"></i>`).join('')}</div>` : ''}
         <div class="keys">${parts.map(p => `<div><span class="soft">${dot(p[2])}${p[0]}</span><b>${h(money(p[1]))}</b></div>`).join('')}</div></div></div></section>
+        ${data.inv.some(v => planBox(v)) ? `<section class="band stack" style="padding-bottom:0">${data.inv.map(planBox).join('')}</section>` : ''}
         ${stale.length ? `<section class="band" style="padding-bottom:0"><div class="row between"><p>${stale.length === 1 ? `<b>${h(stale[0].name)}</b> hasn’t been valued for a month or more.` : `<b>${stale.length} investments</b> haven’t been valued for a month or more.`}</p>${stale.length === 1 ? `<button data-act="value" data-id="${h(stale[0].id)}">Update value</button>` : '<button data-go="invest">Update values</button>'}</div></section>` : ''}
         <section class="band cols"><div class="stack"><h2>${m.income || m.spent ? h(m.left >= 0 ? `${money(m.left)} left from this month` : `${money(-m.left)} over this month’s income`) : 'Nothing recorded this month yet'}</h2>
           ${last.spent && m.spent ? `<p class="soft">Spending so far is ${h(money(Math.abs(diff)))} ${diff > 0 ? 'more' : 'less'} than all of last month.</p>` : ''}
@@ -349,7 +379,9 @@
           const hist = [...v.moves.map(m => ({ ...m, k: 'moves', t: m.amount < 0 ? 'Took out' : 'Put in', n: Math.abs(m.amount) })), ...v.values.map(x => ({ ...x, k: 'values', t: 'Worth', n: x.value }))].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.at - a.at));
           return `<article class="record stack"><div class="row between"><div><h3>${h(v.name)}</h3><p class="soft">${h(v.kind)} · ${p.checked ? `valued ${daysAgo(p.checked) ? date(p.checked) : 'today'}` : 'not valued yet'}</p></div><button class="text" data-act="inv" data-id="${h(v.id)}">Edit</button></div>
           <div class="keys"><div><span class="soft">Worth</span><b>${h(money(p.value))}</b></div><div><span class="soft">Your money in it</span><b>${h(money(p.invested))}</b></div><div><span class="soft">${p.gain < 0 ? 'Loss' : 'Gain'}</span><b class="${tone(p.gain)}">${h(signed(p.gain))}</b><span class="soft">${pct(p.pct)}</span></div></div>
-          <div class="row"><button class="main" data-act="value" data-id="${h(v.id)}">Update value</button><button data-act="put" data-id="${h(v.id)}">Put in more</button><button data-act="take" data-id="${h(v.id)}">Take out</button></div>
+          ${planBox(v)}
+          <div class="row"><button class="main" data-act="value" data-id="${h(v.id)}">Update value</button><button data-act="put" data-id="${h(v.id)}">Put in more</button><button data-act="take" data-id="${h(v.id)}">Take out</button>${v.plan ? '' : `<button data-act="plan" data-id="${h(v.id)}">Invest regularly</button>`}</div>
+          ${v.plan ? `<p>${h(money(v.plan.amount))} every ${v.plan.every}, ${v.plan.next <= L.localDay() ? 'waiting for you to confirm' : `next on ${h(date(v.plan.next))}`} <button class="text" data-act="plan" data-id="${h(v.id)}">Change</button></p>` : ''}
           <details data-key="i${h(v.id)}"><summary>History (${hist.length})</summary><ul class="list">${hist.map(x => `<li class="row between"><span>${x.t} <span class="soft">${date(x.date)}</span></span><span class="row"><span class="amt">${h(money(x.n))}</span><button class="icon text" data-drop="${x.k}" data-id="${h(v.id)}" data-sub="${h(x.id)}" aria-label="Delete this line">×</button></span></li>`).join('')}</ul></details></article>`;
         }).join('')}</section>`;
     },
@@ -448,6 +480,7 @@
     if (!b) return;
     const s = b.dataset;
     if (s.act) F[s.act](s.id);
+    else if (s.settle !== undefined) { b.disabled = true; settlePlan(s.id, !!s.settle); }
     else if (s.go) location.hash = s.go;
     else if (s.month) { ui.month = s.month; ui.q = ui.type = ''; location.hash = 'money'; }
     else if (s.shift) { ui.month = L.shiftMonth(ui.month, Number(s.shift)); render(); }

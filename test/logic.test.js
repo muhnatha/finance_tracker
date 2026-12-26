@@ -44,6 +44,17 @@ test('investment value is the last value plus later moves', () => {
   assert.equal(L.totals(d).all, 1020);
 });
 
+test('a plan lists every date that has come round', () => {
+  const plan = o => L.read({ inv: { items: { v: { name: 'F', plan: { amount: 5, ...o } } } } }).inv[0].plan;
+  const p = plan({ every: 'month', next: '2026-12-31', day: 31 });
+  assert.deepEqual(L.planDue(p, '2026-12-30'), { dates: [], next: '2026-12-31' });
+  assert.deepEqual(L.planDue(p, '2027-03-30'), { dates: ['2026-12-31', '2027-01-31', '2027-02-28'], next: '2027-03-31' });
+  // Settling in February must not turn the 31st into the 28th for good.
+  assert.equal(L.planDue(plan({ every: 'month', next: '2027-02-28', day: 31 }), '2027-02-28').next, '2027-03-31');
+  assert.deepEqual(L.planDue(plan({ every: 'week', next: '2026-12-25' }), '2027-01-01'), { dates: ['2026-12-25', '2027-01-01'], next: '2027-01-08' });
+  assert.equal(plan({ next: 'soon' }), null);
+});
+
 test('amounts follow the currency', () => {
   assert.equal(L.typeAmount('1500000', 'IDR'), '1.500.000');
   assert.equal(L.parseAmount('1.500.000', 'IDR'), 1500000);

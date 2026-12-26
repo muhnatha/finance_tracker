@@ -54,6 +54,7 @@ ul{list-style:none;margin:0;padding:0}
 .item{display:grid;grid-template-columns:1fr auto;gap:0 14px;width:100%;text-align:start;border:0;border-radius:0;padding:10px 0;font-weight:400;font-size:16px}
 .item b{font-weight:500;overflow-wrap:anywhere}.amt{font-variant-numeric:tabular-nums;font-weight:600;text-align:end}
 .dayhead{font-size:14px;font-weight:600;padding:22px 0 6px;color:var(--soft)}
+.due{background:var(--field);color:var(--fieldink);border-radius:12px;padding:16px}.due .row{margin-top:12px}.due .main{background:var(--fieldink);color:var(--field)}
 .record{border-top:1px solid var(--ink);padding-block:24px}
 .record .track{margin-block:14px 8px;height:12px;border-radius:6px}
 details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:500;font-size:15px;text-decoration:underline;text-underline-offset:3px}

@@ -26,6 +26,26 @@
     return localDay(new Date(y, m - 1 + by, 1)).slice(0, 7);
   }
 
+  // A repeating investment: `next` is the first date not yet recorded or skipped,
+  // `day` the day of the month asked for (so the 31st survives a short month).
+  function readPlan(p) {
+    if (!p || typeof p !== 'object' || !(num(p.amount) > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(p.next)) return null;
+    return { amount: p.amount, every: p.every === 'week' ? 'week' : 'month', day: num(p.day) || Number(p.next.slice(8)), next: p.next };
+  }
+  function planDate(plan, n) {
+    const [y, m, d] = plan.next.split('-').map(Number);
+    if (plan.every === 'week') return localDay(new Date(y, m - 1, d + 7 * n));
+    return localDay(new Date(y, m - 1 + n, Math.min(plan.day, new Date(y, m + n, 0).getDate())));
+  }
+  // Every date that has come round and not been dealt with, and the one after those.
+  function planDue(plan, today) {
+    const dates = [];
+    if (!plan) return { dates, next: '' };
+    let d = plan.next;
+    while (d <= today && dates.length < 600) { dates.push(d); d = planDate(plan, dates.length); }
+    return { dates, next: d };
+  }
+
   // Turn stored documents into clean lists. Nothing in them is trusted to be well formed.
   function read(docs) {
     const out = { tx: [], loans: [], inv: [], prefs: null };
@@ -49,6 +69,7 @@
           out.inv.push({
             id, at: num(v.at), name: str(v.name) || 'Investment', kind: str(v.kind) || 'Other',
             moves: list(v.moves).map(m => ({ ...entry(m), amount: num(m.amount), offCash: m.offCash === true })).sort(byTime),
+            plan: readPlan(v.plan),
             values: list(v.values).map(x => ({ ...entry(x), value: num(x.value) })).sort(byTime),
           });
         }
@@ -171,7 +192,7 @@
     return [['Date', 'Type', 'Amount', 'Category or name', 'Note'], ...rows].map(r => r.map(cell).join(',')).join('\n');
   }
 
-  const api = { CUR, cur, localDay, shiftMonth, read, repaid, remaining, owed, investedAt, valueAt, progress, history, cash, totals, month, parseAmount, typeAmount, showAmount, csv, round, sum };
+  const api = { CUR, cur, localDay, shiftMonth, read, planDue, repaid, remaining, owed, investedAt, valueAt, progress, history, cash, totals, month, parseAmount, typeAmount, showAmount, csv, round, sum };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Logic = api;
 })(globalThis);

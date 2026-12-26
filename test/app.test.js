@@ -82,6 +82,32 @@ for (const hosted of [false, true]) {
     await saved();
     assert.deepEqual((await figures()).slice(0, 3), ['2.300.000', '2.100.000', '200.000']);
 
+    // A weekly plan with two dates behind it: undo setting it up, then set it up, confirm, undo, confirm.
+    const setPlan = async () => {
+      await page.click('.record [data-act=plan]');
+      await type('#f-amount', '50000');
+      await page.check('[name=every][value=week]');
+      await page.fill('#f-next', await page.evaluate(() => { const d = new Date(); d.setDate(d.getDate() - 7); return Logic.localDay(d); }));
+      await saved();
+      await page.waitForSelector('.due');
+    };
+    const noBox = () => page.waitForFunction(() => !document.querySelector('.due'));
+    await setPlan();
+    await page.click('#toast button');
+    await noBox();
+    await setPlan();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/plan.png`, fullPage: true });
+    assert.match(await page.innerText('.due'), /2 payments of Rp\s50\.000/);
+    await page.click('[data-settle="1"]');
+    await noBox();
+    assert.equal((await figures())[1], '2.200.000');
+    await page.click('#toast button');
+    await page.waitForSelector('.due');
+    assert.equal((await figures())[1], '2.100.000');
+    await page.click('[data-settle=""]');
+    await noBox();
+    assert.equal((await figures())[1], '2.100.000');
+
     // 5.000.000 + 8.000.000 − 45.000 − 500.000 + 250.000 − 100.000, still there after a reload
     await go('home');
     await page.reload();
