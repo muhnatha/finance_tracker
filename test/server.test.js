@@ -114,7 +114,7 @@ test('computer and phone share one set of records', { skip: !chromium && 'needs 
 test('a backup can be brought in on the first screen', { skip: !chromium && 'needs playwright' }, async t => {
   const a = await run(t), browser = await chromium.launch();
   t.after(() => browser.close());
-  const docs = { prefs: { items: { main: { currency: 'IDR', cash: 700000, since: '2026-12-01', sinceAt: 1 } } }, loans: { items: { one: { ...loan, amount: 200000, at: 1 }, gone: null } } };
+  const docs = { prefs: { items: { main: { currency: 'IDR', cash: 700000, since: '2026-12-01', sinceAt: 1 } } }, loans: { items: { one: { ...loan, amount: 200000, at: 2 }, gone: null } } };
   const page = await browser.newPage();
   page.setDefaultTimeout(8000);
   await page.goto(a.base);
