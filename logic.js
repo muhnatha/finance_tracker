@@ -102,6 +102,52 @@
     for (const v of data.inv) for (const m of v.moves) if (after(m) && !m.offCash) n -= m.amount;
     return round(n);
   }
+  // What the cash balance was at the end of a day, worked back or forward from the balance the user stated.
+  function cashAt(data, date) {
+    const p = data.prefs;
+    if (!p) return 0;
+    const after = x => x.date > p.since || (x.date === p.since && x.at > p.sinceAt);
+    const flows = [
+      ...data.tx.map(t => ({ ...t, n: t.type === 'in' ? t.amount : -t.amount })),
+      ...data.loans.flatMap(l => [{ ...l, n: -l.amount }, ...l.pays.map(x => ({ ...x, n: x.amount }))]),
+      ...data.inv.flatMap(v => v.moves.map(m => ({ ...m, n: -m.amount }))),
+    ];
+    let n = p.cash;
+    for (const f of flows) {
+      if (after(f)) { if (f.date <= date && !f.offCash) n += f.n; }
+      else if (f.date > date) n -= f.n;
+    }
+    return round(n);
+  }
+  function worthAt(data, date) {
+    const lent = sum(data.loans.filter(l => l.date <= date && !l.forgiven), l => Math.max(0, l.amount - sum(l.pays.filter(x => x.date <= date), x => x.amount)));
+    return round(cashAt(data, date) + sum(data.inv, v => valueAt(v, date)) + lent);
+  }
+  // The day the first record was entered. Before it there is nothing to go on. At most a year back.
+  function startDay(data, today) {
+    const ats = [data.prefs && data.prefs.sinceAt, ...[...data.tx, ...data.loans, ...data.loans.flatMap(l => l.pays), ...data.inv.flatMap(v => [...v.moves, ...v.values])].map(x => x.at)].filter(Boolean);
+    const first = ats.length ? localDay(new Date(Math.min(...ats))) : today, year = shiftMonth(today.slice(0, 7), -12) + '-01';
+    return first > today ? today : first < year ? year : first;
+  }
+  function worthHistory(data, today) {
+    const start = startDay(data, today), dates = new Set([start, today]);
+    for (const x of [...data.tx, ...data.loans, ...data.loans.flatMap(l => l.pays), ...data.inv.flatMap(v => [...v.moves, ...v.values])]) if (x.date > start && x.date < today) dates.add(x.date);
+    return [...dates].sort().map(date => ({ date, total: worthAt(data, date) }));
+  }
+  const daysIn = m => { const [y, n] = m.split('-').map(Number); return new Date(y, n, 0).getDate(); };
+  // Spending added up day by day, this month beside last month.
+  function pace(data, today) {
+    const m = today.slice(0, 7), prev = shiftMonth(m, -1), day = Number(today.slice(8));
+    const upTo = (month, d) => sum(data.tx.filter(t => t.type === 'out' && t.date.slice(0, 7) === month && Number(t.date.slice(8)) <= d), t => t.amount);
+    const spent = upTo(m, day);
+    // Averaged over the days there are records for, when tracking began partway through the month.
+    const first = [startDay(data, today), ...data.tx.map(t => t.date)].filter(d => d.slice(0, 7) <= m).sort()[0];
+    const counted = first.slice(0, 7) === m ? Math.max(1, day - Number(first.slice(8)) + 1) : day, perDay = spent / counted;
+    return {
+      spent, before: upTo(prev, day), counted, perDay: round(perDay), expected: round(spent + perDay * (daysIn(m) - day)),
+      days: Array.from({ length: Math.max(daysIn(m), daysIn(prev)) }, (_, i) => ({ day: i + 1, now: i < day ? upTo(m, i + 1) : null, last: i < daysIn(prev) ? upTo(prev, i + 1) : null })),
+    };
+  }
   function totals(data) {
     const c = cash(data), invest = sum(data.inv, v => valueAt(v)), lent = sum(data.loans, owed);
     return { cash: c, invest, lent, all: round(c + invest + lent) };
@@ -171,7 +217,7 @@
     return [['Date', 'Type', 'Amount', 'Category or name', 'Note'], ...rows].map(r => r.map(cell).join(',')).join('\n');
   }
 
-  const api = { CUR, cur, localDay, shiftMonth, read, repaid, remaining, owed, investedAt, valueAt, progress, history, cash, totals, month, parseAmount, typeAmount, showAmount, csv, round, sum };
+  const api = { CUR, cur, localDay, shiftMonth, read, repaid, remaining, owed, investedAt, valueAt, progress, history, cash, cashAt, worthAt, startDay, worthHistory, pace, totals, month, parseAmount, typeAmount, showAmount, csv, round, sum };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Logic = api;
 })(globalThis);

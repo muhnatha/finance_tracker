@@ -272,6 +272,20 @@
     });
   }
 
+  // ---------- light and dark ----------
+  const THEME = 'finance-tracker-theme', root = document.documentElement, deviceDark = matchMedia('(prefers-color-scheme: dark)');
+  const theme = () => root.dataset.theme || '';
+  const isDark = () => (theme() || (deviceDark.matches ? 'dark' : 'light')) === 'dark';
+  const barColour = () => { document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor; };
+  function setTheme(t) {
+    if (t) root.dataset.theme = t; else delete root.dataset.theme;
+    try { if (t) localStorage.setItem(THEME, t); else localStorage.removeItem(THEME); } catch { /* lasts until the page closes */ }
+    barColour(); render();
+  }
+  deviceDark.addEventListener('change', () => { barColour(); render(); });
+  barColour();
+  const themeButton = () => `<button class="icon" id="themebutton" data-theme-to="${isDark() ? 'light' : 'dark'}" aria-label="Switch to ${isDark() ? 'light' : 'dark'} mode" title="Switch to ${isDark() ? 'light' : 'dark'} mode"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle" aria-hidden="true">${isDark() ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>' : '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/>'}</svg></button>`;
+
   // ---------- computer and phone ----------
   const LABEL = { amount: 'Amount', name: 'Name', date: 'Date', due: 'Expected back by', note: 'Note', cat: 'Category', type: 'Type', kind: 'Kind', forgiven: 'Written off', offCash: 'Left out of cash', currency: 'Currency' };
   const showField = (k, v) => (v === null || v === '' ? 'empty' : k === 'amount' ? money(v) : k === 'date' || k === 'due' ? date(String(v)) : k === 'type' ? (v === 'in' ? 'Income' : 'Spending') : typeof v === 'boolean' ? (v ? 'yes' : 'no') : String(v));
@@ -353,27 +367,52 @@
         <div><label for="restore">Or restore a backup from this tracker</label><input id="restore" type="file" accept=".json,application/json"></div></form></div></section>`;
     },
     home() {
-      const t = L.totals(data), now = L.localDay().slice(0, 7), m = L.month(data, now), last = L.month(data, L.shiftMonth(now, -1));
-      const parts = [['Cash', t.cash, 'teal'], ['Investments', t.invest, 'blue'], ['Owed to you', t.lent, 'orange']];
+      const today = L.localDay(), now = today.slice(0, 7), t = L.totals(data), m = L.month(data, now), last = L.month(data, L.shiftMonth(now, -1));
+      const parts = [['Cash', t.cash, 'blue'], ['Investments', t.invest, 'pink'], ['Owed to you', t.lent, 'orange']];
       const pos = parts.filter(p => p[1] > 0);
       const six = [-5, -4, -3, -2, -1, 0].map(i => { const k = L.shiftMonth(now, i); return { k, ...L.month(data, k) }; });
       const max = Math.max(...six.flatMap(x => [x.income, x.spent]), 1);
       const open = data.loans.filter(l => L.owed(l)).sort((a, b) => (a.due || '9999') < (b.due || '9999') ? -1 : 1);
-      const stale = data.inv.filter(v => { const p = L.progress(v); return p.value > 0 && daysAgo(p.checked || v.moves[0]?.date || L.localDay()) >= 30; });
-      const diff = L.round(m.spent - last.spent);
-      return `<section class="field"><div class="band hero"><div><h1 class="soft" style="font:500 17px/1.4 Inter,sans-serif">Everything you have</h1><p class="big">${h(money(t.all))}</p></div>
+      const stale = data.inv.filter(v => { const p = L.progress(v); return p.value > 0 && daysAgo(p.checked || v.moves[0]?.date || today) >= 30; });
+
+      // Since the end of last month, or since the first day if that was later.
+      const worth = L.worthHistory(data, today), start = worth[0].date, monthStart = start < now + '-01';
+      const lastDay = L.localDay(new Date(toDate(now + '-01') - 432e5));
+      const grew = L.round(t.all - (monthStart ? L.worthAt(data, lastDay) : worth[0].total));
+      const grewText = start === today ? '' : `${grew ? `${grew > 0 ? '▲' : '▼'} ${money(Math.abs(grew))} ${grew > 0 ? 'up' : 'down'}` : 'No change'} ${monthStart ? 'this month' : `since ${date(start)}`}`;
+      if (worth.length > 1) charts.push(['worthplot', { fit: true, pts: worth.map(p => ({ x: +toDate(p.date), label: date(p.date), total: p.total })), lines: [{ key: 'total', name: 'in total', colour: 'blue' }] }]);
+
+      const p = L.pace(data, today), day = Number(today.slice(8)), gap = L.round(p.spent - p.before);
+      if (p.spent || last.spent) charts.push(['paceplot', { pts: p.days.map(d => ({ x: d.day, label: `Day ${d.day}`, now: d.now, last: d.last })), ends: ['1', String(p.days.length)], lines: [...(last.spent ? [{ key: 'last', name: 'last month', colour: 'soft', dash: true }] : []), { key: 'now', name: 'this month', colour: 'orange' }] }]);
+
+      const kept = x => (x.income ? Math.round((x.left / x.income) * 100) + '%' : '–');
+      const gains = data.inv.map(L.progress), gain = L.sum(gains, x => x.gain), putIn = L.sum(gains, x => x.putIn);
+      const lent = L.sum(open, l => l.amount), back = L.sum(open, L.repaid);
+      const tile = (name, value, note, extra = '') => `<div class="tile"><span class="soft">${name}</span><b>${h(value)}</b>${extra}${note ? `<span class="soft">${h(note)}</span>` : ''}</div>`;
+      const tiles = [
+        tile('Income', money(m.income), last.income ? `${money(last.income)} last month` : ''),
+        tile('Spending', money(m.spent), p.before ? (gap ? `${money(Math.abs(gap))} ${gap > 0 ? 'more' : 'less'} than by day ${day} last month` : `Same as by day ${day} last month`) : ''),
+        tile('Kept from income', kept(m), m.income ? `${money(m.left)}${last.income ? `. Last month ${kept(last)}` : ''}` : 'Shows once you add income'),
+        tile('Spending per day', money(p.perDay), p.spent && p.counted >= 5 ? `About ${short(p.expected)} by month end at this rate` : ''),
+        data.inv.length ? tile(`Investment ${gain < 0 ? 'loss' : 'gain'}`, signed(gain), `${pct(putIn ? (gain / putIn) * 100 : 0)} of all you put in`) : '',
+        open.length ? tile('Paid back by friends', Math.round((back / lent) * 100 || 0) + '%', `${money(back)} of ${money(lent)}`, `<span class="track"><i style="width:${Math.min(100, (back / lent) * 100 || 0)}%;background:var(--orange)"></i></span>`) : '',
+      ].join('');
+
+      return `<section class="field"><div class="band hero"><div class="row between" style="align-items:flex-start;flex-wrap:nowrap"><div><h1 class="soft" style="font:500 17px/1.4 Inter,sans-serif">Everything you have</h1><p class="big">${h(money(t.all))}</p>${grewText ? `<p style="margin-top:8px;font-weight:500">${h(grewText)}</p>` : ''}</div>${themeButton()}</div>
         <div>${pos.length ? `<div class="seg" role="img" aria-label="${h(pos.map(p => `${p[0]} ${money(p[1])}`).join(', '))}">${pos.map(p => `<i style="flex:${p[1]};background:var(--${p[2]})" title="${h(p[0] + ' ' + money(p[1]))}"></i>`).join('')}</div>` : ''}
         <div class="keys">${parts.map(p => `<div><span class="soft">${dot(p[2])}${p[0]}</span><b>${h(money(p[1]))}</b></div>`).join('')}</div></div></div></section>
         ${stale.length ? `<section class="band" style="padding-bottom:0"><div class="row between"><p>${stale.length === 1 ? `<b>${h(stale[0].name)}</b> hasn’t been valued for a month or more.` : `<b>${stale.length} investments</b> haven’t been valued for a month or more.`}</p>${stale.length === 1 ? `<button data-act="value" data-id="${h(stale[0].id)}">Update value</button>` : '<button data-go="invest">Update values</button>'}</div></section>` : ''}
-        <section class="band cols"><div class="stack"><h2>${m.income || m.spent ? h(m.left >= 0 ? `${money(m.left)} left from this month` : `${money(-m.left)} over this month’s income`) : 'Nothing recorded this month yet'}</h2>
-          ${last.spent && m.spent ? `<p class="soft">Spending so far is ${h(money(Math.abs(diff)))} ${diff > 0 ? 'more' : 'less'} than all of last month.</p>` : ''}
-          <div class="legend"><span>${dot('teal')}Income</span><span>${dot('orange')}Spending</span></div>
-          <div class="months">${six.map(x => `<button data-month="${x.k}" aria-label="${h(`${monthName(x.k)}: income ${money(x.income)}, spending ${money(x.spent)}`)}" title="${h(`${monthName(x.k)}\nIncome ${money(x.income)}\nSpending ${money(x.spent)}`)}"><i style="height:${(x.income / max) * 100}%;background:var(--teal)"></i><i style="height:${(x.spent / max) * 100}%;background:var(--orange)"></i></button>`).join('')}</div>
-          <div class="mlabels">${six.map(x => `<span>${monthName(x.k, { month: 'short' })}</span>`).join('')}</div>
-          <div class="figs"><div><span class="soft">Income this month</span><b>${h(money(m.income))}</b></div><div><span class="soft">Spending this month</span><b>${h(money(m.spent))}</b></div></div></div>
+        <section class="band cols"><div class="stack"><h2>Your progress</h2>${worth.length > 1 ? `<p class="soft">Everything you have, since ${h(date(start))}. Worked out from your entries.</p><div class="plot" id="worthplot" tabindex="0" role="img" aria-label="${h(`From ${money(worth[0].total)} on ${date(start)} to ${money(t.all)} today`)}"></div>` : '<p class="soft">Your total is charted here from tomorrow, once there are two days to compare.</p>'}</div>
+        <div class="stack"><h2>This month</h2><div class="tiles">${tiles}</div></div></section>
+        <section class="band cols" style="padding-top:0"><div class="stack"><h2>Spending pace</h2>${p.spent || last.spent ? `<div class="legend"><span>${dot('orange')}This month</span>${last.spent ? `<span><svg width="22" height="8" aria-hidden="true"><path d="M0 4H22" stroke="var(--soft)" stroke-width="2" stroke-dasharray="6 4"/></svg> Last month</span>` : ''}</div><div class="plot low" id="paceplot" tabindex="0" role="img" aria-label="${h(`Spent ${money(p.spent)} by day ${day} of this month${last.spent ? `, and ${money(p.before)} by the same day last month` : ''}`)}"></div>` : '<p class="soft">Your spending adds up here day by day.</p>'}</div>
         <div class="stack"><h2>Where it went</h2>${m.outCats.length ? bars(m.outCats.slice(0, 6), 'orange') : '<p class="soft">Your spending this month will be split by category here.</p>'}</div></section>
-        <section class="band cols" style="padding-top:0"><div class="stack"><h2>Still out with friends</h2>${open.length ? `<ul class="list">${open.slice(0, 5).map(l => `<li><button class="item" data-act="pay" data-id="${h(l.id)}"><b>${h(l.name)}</b><span class="amt">${h(money(L.owed(l)))}</span><span class="soft ${daysLate(l) > 0 ? 'bad' : ''}">${h(dueText(l) || 'lent ' + date(l.date))}</span></button></li>`).join('')}</ul><p class="soft">Tap a name when they pay you back.</p>` : '<p class="soft">Nobody owes you anything right now.</p>'}<button data-act="loan">Lend money</button></div>
-        <div class="stack"><h2>Latest entries</h2>${data.tx.length ? `<ul class="list">${data.tx.slice(0, 5).map(x => txRow(x, true)).join('')}</ul>` : '<p class="soft">Add your first income or spending with the button below.</p>'}</div></section>`;
+        <section class="band cols" style="padding-top:0"><div class="stack"><h2>Last six months</h2>
+          <div class="legend"><span>${dot('blue')}Income</span><span>${dot('orange')}Spending</span></div>
+          <div class="months">${six.map(x => `<button data-month="${x.k}" aria-label="${h(`${monthName(x.k)}: income ${money(x.income)}, spending ${money(x.spent)}`)}" title="${h(`${monthName(x.k)}\nIncome ${money(x.income)}\nSpending ${money(x.spent)}`)}"><i style="height:${(x.income / max) * 100}%;background:var(--blue)"></i><i style="height:${(x.spent / max) * 100}%;background:var(--orange)"></i></button>`).join('')}</div>
+          <div class="mlabels">${six.map(x => `<span>${monthName(x.k, { month: 'short' })}</span>`).join('')}</div>
+          <details data-key="six"><summary>See the numbers</summary><table><thead><tr><th>Month</th><th>Income</th><th>Spending</th><th>Kept</th></tr></thead><tbody>${[...six].reverse().map(x => `<tr><td>${monthName(x.k, { month: 'short', year: 'numeric' })}</td><td>${h(money(x.income))}</td><td>${h(money(x.spent))}</td><td>${kept(x)}</td></tr>`).join('')}</tbody></table></details></div>
+        <div class="stack"><h2>Still out with friends</h2>${open.length ? `<ul class="list">${open.slice(0, 5).map(l => `<li><button class="item" data-act="pay" data-id="${h(l.id)}"><b>${h(l.name)}</b><span class="amt">${h(money(L.owed(l)))}</span><span class="soft ${daysLate(l) > 0 ? 'bad' : ''}">${h(dueText(l) || 'lent ' + date(l.date))}</span></button></li>`).join('')}</ul><p class="soft">Tap a name when they pay you back.</p>` : '<p class="soft">Nobody owes you anything right now.</p>'}<button data-act="loan">Lend money</button></div></section>
+        <section class="band stack" style="padding-top:0"><h2>Latest entries</h2>${data.tx.length ? `<ul class="list">${data.tx.slice(0, 5).map(x => txRow(x, true)).join('')}</ul>` : '<p class="soft">Add your first income or spending with the button below.</p>'}</section>`;
     },
     money() {
       const m = L.month(data, ui.month), q = ui.q.toLowerCase();
@@ -387,7 +426,7 @@
         <section class="band cols"><div><div class="filters"><select id="ftype" aria-label="Show"><option value="">Income and spending</option><option value="in" ${ui.type === 'in' ? 'selected' : ''}>Only income</option><option value="out" ${ui.type === 'out' ? 'selected' : ''}>Only spending</option></select><input id="fq" type="search" placeholder="Search" aria-label="Search this month" value="${h(ui.q)}"></div>
         ${(q || ui.type) && rows.length ? `<p class="soft" style="margin-top:14px">${rows.length} ${rows.length === 1 ? 'entry' : 'entries'}, ${h(signed(net))}</p>` : ''}
         ${days.map(d => `<h3 class="dayhead">${h(toDate(d).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' }))}</h3><ul class="list">${rows.filter(t => t.date === d).map(t => txRow(t)).join('')}</ul>`).join('') || `<p class="soft" style="margin-top:20px">${m.tx.length ? 'Nothing matches that search.' : 'Nothing recorded in this month.'}</p>`}</div>
-        <div class="stack"><h2>Spending by category</h2>${m.outCats.length ? bars(m.outCats, 'orange') : '<p class="soft">No spending in this month.</p>'}${m.inCats.length ? `<h2 style="margin-top:36px">Income by category</h2>${bars(m.inCats, 'teal')}` : ''}</div></section>`;
+        <div class="stack"><h2>Spending by category</h2>${m.outCats.length ? bars(m.outCats, 'orange') : '<p class="soft">No spending in this month.</p>'}${m.inCats.length ? `<h2 style="margin-top:36px">Income by category</h2>${bars(m.inCats, 'blue')}` : ''}</div></section>`;
     },
     invest() {
       if (!data.inv.length) return `<section class="field"><div class="band stack"><h1>See if your investments are growing</h1><p style="max-width:60ch">You only need two numbers: what you put in, and what it’s worth now. About once a month, open the app where you hold it, read the total and enter it here. The gain or loss and the chart follow from that.</p><button class="main" data-act="inv">Add an investment</button></div></section>`;
@@ -396,11 +435,11 @@
       if (ui.inv && !data.inv.some(v => v.id === ui.inv)) ui.inv = '';
       const chosen = ui.inv ? data.inv.filter(v => v.id === ui.inv) : data.inv;
       const pts = L.history(chosen, L.localDay());
-      charts.push(() => lineChart($('plot'), pts));
+      if (pts.length > 1) charts.push(['plot', { pts: pts.map(p => ({ x: +toDate(p.date), label: date(p.date), value: p.value, invested: p.invested })), lines: [{ key: 'invested', name: 'put in', colour: 'soft', dash: true, step: true }, { key: 'value', name: 'worth', colour: 'pink', area: true }] }]);
       return `<section class="field"><div class="band hero"><div><h1 class="soft" style="font:500 17px/1.4 Inter,sans-serif">Investments are worth</h1><p class="big">${h(money(value))}</p></div>
         <div class="keys"><div><span class="soft">Your money in it</span><b>${h(money(inv))}</b></div><div><span class="soft">${gain < 0 ? 'Loss' : 'Gain'}</span><b>${h(signed(gain))}</b></div><div><span class="soft">Of all you put in</span><b>${putIn ? pct((gain / putIn) * 100) : '0%'}</b></div></div><div class="row"><button class="main" data-act="inv">Add an investment</button></div></div></section>
         <section class="band stack"><div class="row between"><h2>Worth compared with what you put in</h2>${data.inv.length > 1 ? `<select id="finv" aria-label="Show" style="width:auto;margin:0"><option value="">All investments</option>${data.inv.map(v => `<option value="${h(v.id)}" ${v.id === ui.inv ? 'selected' : ''}>${h(v.name)}</option>`).join('')}</select>` : ''}</div>
-        ${pts.length > 1 ? `<div class="legend"><span>${dot('blue')}Worth</span><span><svg width="22" height="8" aria-hidden="true"><path d="M0 4H22" stroke="var(--soft)" stroke-width="1.5" stroke-dasharray="6 4"/></svg> Your money in it</span></div><div class="plot" id="plot" tabindex="0" role="img" aria-label="${h(`Worth ${money(pts.at(-1).value)}, with ${money(pts.at(-1).invested)} put in, as of ${date(pts.at(-1).date)}`)}"></div>` : '<p class="soft" id="plot">The chart starts once there are entries on two different days.</p>'}</section>
+        ${pts.length > 1 ? `<div class="legend"><span>${dot('pink')}Worth</span><span><svg width="22" height="8" aria-hidden="true"><path d="M0 4H22" stroke="var(--soft)" stroke-width="1.5" stroke-dasharray="6 4"/></svg> Your money in it</span></div><div class="plot" id="plot" tabindex="0" role="img" aria-label="${h(`Worth ${money(pts.at(-1).value)}, with ${money(pts.at(-1).invested)} put in, as of ${date(pts.at(-1).date)}`)}"></div>` : '<p class="soft" id="plot">The chart starts once there are entries on two different days.</p>'}</section>
         <section class="band" style="padding-top:0">${ps.map(({ v, p }) => {
           const hist = [...v.moves.map(m => ({ ...m, k: 'moves', t: m.amount < 0 ? 'Took out' : 'Put in', n: Math.abs(m.amount) })), ...v.values.map(x => ({ ...x, k: 'values', t: 'Worth', n: x.value }))].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.at - a.at));
           return `<article class="record stack"><div class="row between"><div><h3>${h(v.name)}</h3><p class="soft">${h(v.kind)} · ${p.checked ? `valued ${daysAgo(p.checked) ? date(p.checked) : 'today'}` : 'not valued yet'}</p></div><button class="text" data-act="inv" data-id="${h(v.id)}">Edit</button></div>
@@ -416,7 +455,7 @@
       const card = l => {
         const back = L.repaid(l), late = daysLate(l) > 0;
         return `<article class="record"><div class="row between"><div><h3>${h(l.name)}</h3><p class="soft">Lent ${h(date(l.date))}${l.note ? ' · ' + h(l.note) : ''}</p></div><button class="text" data-act="loan" data-id="${h(l.id)}">Edit</button></div>
-        <div class="track" role="img" aria-label="${Math.round((back / l.amount) * 100) || 0}% back"><i style="width:${Math.min(100, (back / l.amount) * 100 || 0)}%;background:var(--teal)"></i></div>
+        <div class="track" role="img" aria-label="${Math.round((back / l.amount) * 100) || 0}% back"><i style="width:${Math.min(100, (back / l.amount) * 100 || 0)}%;background:var(--blue)"></i></div>
         <div class="row between"><p>${h(money(back))} back of ${h(money(l.amount))}</p><p><b>${l.forgiven ? `${h(money(L.remaining(l)))} written off` : L.owed(l) ? `${h(money(L.owed(l)))} to go` : 'All back'}</b>${dueText(l) ? ` <span class="${late ? 'bad' : 'soft'}">· ${h(dueText(l))}</span>` : ''}</p></div>
         <div class="row" style="margin-top:14px">${L.owed(l) ? `<button class="main" data-act="pay" data-id="${h(l.id)}">Got money back</button><button class="text" data-forgive="1" data-id="${h(l.id)}">Won’t get the rest</button>` : l.forgiven ? `<button data-forgive="" data-id="${h(l.id)}">Expect it back again</button>` : ''}</div>
         ${l.pays.length ? `<details data-key="l${h(l.id)}"><summary>Repayments (${l.pays.length})</summary><ul class="list">${[...l.pays].reverse().map(p => `<li class="row between"><span>${h(date(p.date))}</span><span class="row"><span class="amt">${h(money(p.amount))}</span><button class="icon text" data-drop="pays" data-id="${h(l.id)}" data-sub="${h(p.id)}" aria-label="Delete this repayment">×</button></span></li>`).join('')}</ul></details>` : ''}</article>`;
@@ -430,37 +469,45 @@
       return `<section class="field"><div class="band stack"><h1>Setup</h1><p>${h(SAVED[store.where]())}</p></div></section>
         <section class="band cols">${DEVICES[store.where]?.() || ''}<div class="stack"><h2>Cash balance</h2><p>The tracker thinks you have <b>${h(money(L.cash(data)))}</b> in cash. If that’s drifted from reality, put in the true figure.</p><button data-act="cash">Correct my cash balance</button></div>
         <div class="stack"><h2>Currency</h2><div><label for="ccy">Show amounts in</label><select id="ccy">${Object.entries(L.CUR).map(([c, x]) => `<option value="${c}" ${c === code ? 'selected' : ''}>${x[2]} (${c})</option>`).join('')}</select><span class="hint">This changes the label only. Amounts aren’t converted.</span></div></div>
+        <div class="stack"><h2>Appearance</h2><div><label for="theme">Light or dark</label><select id="theme">${[['', 'Same as this device'], ['light', 'Light'], ['dark', 'Dark']].map(([v, n]) => `<option value="${v}" ${v === theme() ? 'selected' : ''}>${n}</option>`).join('')}</select><span class="hint">Each device keeps its own choice.</span></div></div>
         <div class="stack"><h2>Your data</h2><div class="row"><button data-export="json">Download backup</button><button data-export="csv">Download for spreadsheet</button></div><div><label for="restore">Restore from a backup</label><input id="restore" type="file" accept=".json,application/json"><span class="hint">Adds what’s in the file. Records with the same identity are replaced, and nothing else is removed.</span></div></div></section>`;
     },
   };
 
-  function lineChart(el, pts) {
+  // pts: [{ x, label, one number or null for each line }]. fit: the scale follows the data instead of starting at 0.
+  function lineChart(el, { pts, lines, fit, ends }) {
     const draw = () => {
       const W = el.clientWidth, H = el.clientHeight;
       if (!W) return;
-      const all = pts.flatMap(p => [p.value, p.invested]), top = Math.max(...all), low = Math.min(...all);
-      const rawStep = (top - Math.min(0, low) || 1) / 4, mag = 10 ** Math.floor(Math.log10(rawStep));
-      const step = [1, 2, 2.5, 5, 10].find(s => s * mag >= rawStep) * mag, hi = Math.ceil(top / step) * step || step, lo = Math.floor(Math.min(0, low) / step) * step;
+      const all = pts.flatMap(p => lines.map(l => p[l.key])).filter(v => v !== null);
+      const top = Math.max(...all, ...(fit ? [] : [0])), low = Math.min(...all, ...(fit ? [] : [0]));
+      const rawStep = (top - low || Math.abs(top) / 5 || 1) / 4, mag = 10 ** Math.floor(Math.log10(rawStep));
+      const step = [1, 2, 2.5, 5, 10].find(s => s * mag >= rawStep) * mag, lo = Math.floor(low / step) * step, hi = Math.max(Math.ceil(top / step) * step, lo + step);
       const ticks = []; for (let t = lo; t <= hi + step / 2; t += step) ticks.push(t);
-      const left = 12 + Math.max(...ticks.map(t => short(t).length)) * 7.5, right = W - 10, base = H - 28;
-      const t0 = +toDate(pts[0].date), t1 = +toDate(pts.at(-1).date);
-      const x = p => left + ((toDate(p.date) - t0) / (t1 - t0)) * (right - left), y = v => base - ((v - lo) / (hi - lo)) * (base - 12);
-      const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p)} ${y(p.value)}`).join('');
-      const put = pts.map((p, i) => (i ? `H${x(p)}V${y(p.invested)}` : `M${x(p)} ${y(p.invested)}`)).join('');
-      const end = pts.at(-1);
-      el.innerHTML = `<svg aria-hidden="true">${ticks.map(t => `<path d="M${left} ${y(t)}H${right}" stroke="var(--line)"/><text x="${left - 8}" y="${y(t) + 4}" text-anchor="end">${h(short(t))}</text>`).join('')}
-        <path d="${line}L${x(end)} ${y(0)}L${left} ${y(0)}Z" fill="var(--blue)" opacity=".1"/><path d="${put}" fill="none" stroke="var(--soft)" stroke-width="1.5" stroke-dasharray="6 4"/>
-        <path d="${line}" fill="none" stroke="var(--blue)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${x(end)}" cy="${y(end.value)}" r="5" fill="var(--blue)" stroke="var(--bg)" stroke-width="2"/>
-        <text x="${left}" y="${H - 6}">${h(date(pts[0].date))}</text><text x="${right}" y="${H - 6}" text-anchor="end">${h(date(end.date))}</text>
-        <g id="cross" visibility="hidden"><path stroke="var(--soft)"/><circle r="5" fill="var(--blue)" stroke="var(--bg)" stroke-width="2"/></g></svg><div class="tip" hidden></div>`;
-      const cross = el.querySelector('#cross'), tip = el.querySelector('.tip');
+      const tick = n => money(n, { notation: 'compact', maximumFractionDigits: fit ? 2 : 1 });
+      const left = 12 + Math.max(...ticks.map(t => tick(t).length)) * 7.5, right = W - 10, base = H - 28;
+      const x0 = pts[0].x, x1 = pts.at(-1).x;
+      const x = p => left + ((p.x - x0) / (x1 - x0)) * (right - left), y = v => base - ((v - lo) / (hi - lo)) * (base - 12);
+      const drawn = lines.map(l => {
+        const on = pts.filter(p => p[l.key] !== null), end = on.at(-1);
+        const d = on.map((p, i) => (i ? (l.step ? `H${x(p)}V${y(p[l.key])}` : `L${x(p)} ${y(p[l.key])}`) : `M${x(p)} ${y(p[l.key])}`)).join('');
+        return `${l.area ? `<path d="${d}L${x(end)} ${y(0)}L${x(on[0])} ${y(0)}Z" fill="var(--${l.colour})" opacity=".1"/>` : ''}<path d="${d}" fill="none" stroke="var(--${l.colour})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" ${l.dash ? 'stroke-dasharray="6 4"' : ''}/>${l.dash ? '' : `<circle cx="${x(end)}" cy="${y(end[l.key])}" r="5" fill="var(--${l.colour})" stroke="var(--bg)" stroke-width="2"/>`}`;
+      }).join('');
+      el.innerHTML = `<svg aria-hidden="true">${ticks.map(t => `<path d="M${left} ${y(t)}H${right}" stroke="var(--line)"/><text x="${left - 8}" y="${y(t) + 4}" text-anchor="end">${h(tick(t))}</text>`).join('')}${drawn}
+        <text x="${left}" y="${H - 6}">${h(ends ? ends[0] : pts[0].label)}</text><text x="${right}" y="${H - 6}" text-anchor="end">${h(ends ? ends[1] : pts.at(-1).label)}</text>
+        <g class="cross" visibility="hidden"><path stroke="var(--soft)"/>${lines.map(l => `<circle r="5" fill="var(--${l.colour})" stroke="var(--bg)" stroke-width="2"/>`).join('')}</g></svg><div class="tip" hidden></div>`;
+      const cross = el.querySelector('.cross'), tip = el.querySelector('.tip');
       let at = pts.length - 1;
       const show = i => {
         at = i; const p = pts[i], X = x(p);
         cross.setAttribute('visibility', 'visible');
         cross.children[0].setAttribute('d', `M${X} 12V${base}`);
-        cross.children[1].setAttribute('cx', X); cross.children[1].setAttribute('cy', y(p.value));
-        tip.innerHTML = `${h(date(p.date))}<br><b>${h(money(p.value))}</b> worth<br>${h(money(p.invested))} put in`;
+        lines.forEach((l, n) => {
+          const c = cross.children[n + 1], v = p[l.key];
+          c.setAttribute('visibility', v === null ? 'hidden' : 'inherit');
+          if (v !== null) { c.setAttribute('cx', X); c.setAttribute('cy', y(v)); }
+        });
+        tip.innerHTML = `${h(p.label)}${[...lines].reverse().filter(l => p[l.key] !== null).map(l => `<br><b>${h(money(p[l.key]))}</b> ${h(l.name)}`).join('')}`;
         tip.hidden = false;
         tip.style.left = Math.max(0, Math.min(W - tip.offsetWidth, X > W / 2 ? X - tip.offsetWidth - 12 : X + 12)) + 'px';
       };
@@ -472,10 +519,10 @@
       el.onpointerleave = hide; el.onblur = hide; el.onfocus = () => { if (el.matches(':focus-visible')) show(at); };
       el.onkeydown = e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); show(Math.max(0, Math.min(pts.length - 1, at + d))); } };
     };
-    chartObserver.disconnect(); drawChart = draw; chartObserver.observe(el);
+    drawings.set(el, draw); chartObserver.observe(el);
   }
-  let drawChart = () => {};
-  const chartObserver = new ResizeObserver(() => drawChart());
+  const drawings = new WeakMap();
+  const chartObserver = new ResizeObserver(list => { for (const e of list) drawings.get(e.target)?.(); });
 
   // ---------- drawing the page ----------
   const view = () => (VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'home');
@@ -491,7 +538,8 @@
     charts = [];
     main.innerHTML = (v === 'home' || v === 'setup' ? conflictCards() : '') + V[v]() + (v === 'home' || v === 'money' ? '<button class="main fab" data-act="tx">Add entry</button>' : '');
     for (const d of main.querySelectorAll('details')) d.open = open.has(d.dataset.key);
-    for (const c of charts) if ($('plot')?.classList.contains('plot')) c();
+    chartObserver.disconnect();
+    for (const [id, spec] of charts) if ($(id)) lineChart($(id), spec);
     for (const a of document.querySelectorAll('nav a')) a.getAttribute('href') === '#' + v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
     if (focus && $(focus)) { $(focus).focus(); if (caret !== null) $(focus).setSelectionRange(caret, caret); }
     if (shown && shown !== v) scrollTo(0, 0);
@@ -503,7 +551,8 @@
     const b = e.target.closest('button');
     if (!b) return;
     const s = b.dataset;
-    if (s.act) F[s.act](s.id);
+    if (s.themeTo) setTheme(s.themeTo);
+    else if (s.act) F[s.act](s.id);
     else if (s.go) location.hash = s.go;
     else if (s.month) { ui.month = s.month; ui.q = ui.type = ''; location.hash = 'money'; }
     else if (s.shift) { ui.month = L.shiftMonth(ui.month, Number(s.shift)); render(); }
@@ -521,6 +570,7 @@
   });
   main.addEventListener('change', async e => {
     const t = e.target;
+    if (t.id === 'theme') setTheme(t.value);
     if (t.id === 'ftype') { ui.type = t.value; render(); }
     if (t.id === 'finv') { ui.inv = t.value; render(); }
     if (t.id === 's-cur') $('s-cash').value = L.typeAmount($('s-cash').value.replace(/\D/g, ''), t.value);

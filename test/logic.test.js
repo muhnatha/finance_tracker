@@ -64,3 +64,29 @@ test('months and csv', () => {
   const d = make({ 'tx-2026-12': { items: { a: { type: 'out', amount: 5, date: '2026-12-11', cat: '=SUM(A1)', note: 'a "b", c' } } } });
   assert.match(L.csv(d), /2026-12-11,Spending,5,'=SUM\(A1\),"a ""b"", c"/);
 });
+
+test('past totals are worked back from the stated balance', () => {
+  const tx = (type, amount, date, at) => ({ type, amount, date, at });
+  const d = make({
+    'tx-2026-12': { items: { a: tx('out', 200, '2026-12-08', 1), b: tx('in', 500, '2026-12-12', 1), c: tx('out', 50, '2026-12-14', 1) } },
+    loans: { items: { l: { name: 'A', amount: 300, date: '2026-12-13', at: 1, pays: [{ id: 'p', amount: 100, date: '2026-12-15', at: 1 }] } } },
+    inv: { items: { v: { name: 'F', moves: [{ amount: 100, date: '2026-12-09', at: 1, offCash: true }], values: [{ value: 130, date: '2026-12-15', at: 2 }] } } },
+  });
+  assert.deepEqual(['07', '08', '09', '10', '12', '13', '15'].map(x => L.cashAt(d, '2026-12-' + x)), [1300, 1100, 1000, 1000, 1500, 1200, 1250]);
+  // Lending and investing move money without changing the total. Spending, income and gains change it.
+  assert.deepEqual(['08', '09', '12', '13', '14', '15'].map(x => L.worthAt(d, '2026-12-' + x)), [1100, 1100, 1600, 1600, 1550, 1580]);
+  assert.equal(L.worthAt(d, '2026-12-15'), L.totals(d).all);
+  const hist = L.worthHistory(d, '2026-12-20');
+  assert.deepEqual([hist[0].date, hist.at(-1)], ['2025-12-01', { date: '2026-12-20', total: 1580 }]);
+});
+
+test('spending pace compares with the same day last month', () => {
+  const out = (amount, date) => ({ type: 'out', amount, date, at: 1 });
+  const d = make({ 'tx-2026-03': { items: { a: out(10, '2026-03-02'), b: out(20, '2026-03-10') } }, 'tx-2026-02': { items: { c: out(5, '2026-02-01'), d: out(7, '2026-02-20') } } });
+  const p = L.pace(d, '2026-03-10');
+  assert.deepEqual([p.spent, p.before, p.perDay, p.expected, p.days.length], [30, 5, 3, 93, 31]);
+  assert.deepEqual([p.days[1].now, p.days[10].now, p.days[27].last, p.days[28].last], [10, null, 12, null]);
+  const late = L.read({ 'tx-2026-03': { items: { a: { ...out(60, '2026-03-26'), at: +new Date(2026, 2, 26, 9) } } } });
+  const q = L.pace(late, '2026-03-28');
+  assert.deepEqual([q.counted, q.perDay, q.expected], [3, 20, 120]);
+});
