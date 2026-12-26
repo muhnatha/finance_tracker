@@ -1,3 +1,7 @@
+@font-face{font-family:Inter;font-weight:400;font-display:swap;src:url(fonts/inter-400.woff2) format('woff2')}
+@font-face{font-family:Inter;font-weight:500;font-display:swap;src:url(fonts/inter-500.woff2) format('woff2')}
+@font-face{font-family:Inter;font-weight:600;font-display:swap;src:url(fonts/inter-600.woff2) format('woff2')}
+@font-face{font-family:"Space Grotesk";font-weight:700;font-display:swap;src:url(fonts/space-grotesk-700.woff2) format('woff2')}
 :root{color-scheme:light dark;
   --bg:light-dark(#fff,#111);--ink:light-dark(#0b0b0b,#f4f4f4);--soft:light-dark(#5a5a5a,#b0b0b0);--line:light-dark(#dedede,#333);--fill:light-dark(#f3f3f3,#1d1d1d);
   --field:light-dark(#b8f5d0,#0f2a1c);--fieldink:light-dark(#0b0b0b,#b8f5d0);
@@ -91,3 +95,5 @@ dialog form{padding:24px}
   .keys{grid-template-columns:1fr;gap:6px}.keys>div{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:0 12px}.keys b{margin-left:auto;font-size:19px}.keys b+.soft{margin-left:0}
   .filters{grid-template-columns:1fr}
 }
+.qr{display:block;width:min(260px,100%);height:auto;border-radius:12px;background:#fff}
+.addr{overflow-wrap:anywhere;font-size:14px}

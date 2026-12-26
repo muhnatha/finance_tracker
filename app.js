@@ -313,6 +313,36 @@
   const daysLate = l => (l.due && L.owed(l) ? daysAgo(l.due) : null);
   const dueText = l => { const n = daysLate(l); return n === null ? '' : n > 0 ? `${n} ${n === 1 ? 'day' : 'days'} late` : n === 0 ? 'due today' : `due ${date(l.due)}`; };
 
+  const WHERE = {
+    account: () => 'Your records are saved privately to your Claude account and show up on any device where you open this page.',
+    browser: () => 'Your records are saved only in this browser. Clearing its data deletes them, so download a backup now and then.' + (location.protocol === 'file:' ? ' To save to a file on this computer instead, close this and open the start file for your system.' : ''),
+    computer: () => `Your records are saved in a file on this computer, in the folder <b>${h(store.folder)}</b>. A copy from each day you make changes is kept there too, for the last 30.`,
+    phone: () => 'You’re using the tracker on your computer. What you add here is saved there. To keep a copy on this phone, download one below.',
+  };
+  // ---------- phone access (only when served from the person's computer) ----------
+  let phone = { on: false }, phoneAt = 0, phoneTimer;
+  async function askPhone(on) {
+    try {
+      const r = await fetch('api/phone', on === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) });
+      if (!r.ok) throw new Error();
+      phone = await r.json(); phoneAt = 0;
+    } catch { if (on !== undefined) toast('That didn’t work. Check that the tracker is still running on this computer.'); return; }
+    clearTimeout(phoneTimer);
+    if (phone.on) phoneTimer = setTimeout(() => askPhone(), Math.max(1000, phone.until - Date.now() + 1000));
+    if (view() === 'setup') render();
+  }
+  function phoneBox() {
+    if (store.where !== 'computer') return '';
+    const l = phone.on && phone.links[phoneAt % phone.links.length];
+    const until = phone.on && new Date(phone.until).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    return `<div class="stack" id="phonebox"><h2>Use it on my phone</h2>${!phone.on ? '<p>Shows a code to scan. Your phone must be on the same Wi-Fi as this computer. Use this at home, not on public Wi-Fi.</p><button class="main" data-phone="on">Show the code</button>'
+      : !l ? '<p>This computer isn’t on a network. Connect it to your Wi-Fi and try again.</p><button data-phone="on">Try again</button>'
+      : `<p>Scan this with your phone’s camera.</p><svg class="qr" viewBox="0 0 ${l.qr.size} ${l.qr.size}" role="img" aria-label="QR code that opens the tracker on your phone" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h${l.qr.size}v${l.qr.size}H0z"/><path fill="#000" d="${h(l.qr.path)}"/></svg>
+        <p class="addr soft">${h(l.url)}</p><p class="soft">Works until ${until}, or until you stop it. Anyone on your Wi-Fi with this code can see and change your records, so don’t share it.</p>
+        <div class="row"><button class="main" data-phone="off">Stop phone access</button>${phone.links.length > 1 ? '<button data-phone="next">Doesn’t open? Try another code</button>' : ''}</div>
+        <p class="soft">If your phone can’t open it, allow Node.js through this computer’s firewall for private networks.</p>`}</div>`;
+  }
+
   const V = {
     welcome() {
       const region = (() => { try { return new Intl.Locale(navigator.language).region; } catch { return ''; } })();
@@ -323,7 +353,7 @@
         <p class="soft">Lending and investing move cash too, but they don’t count as spending, because the money is still yours.</p></div>
         <form id="start" class="stack"><div><label for="s-cur">Currency</label><select id="s-cur">${Object.entries(L.CUR).map(([c, x]) => `<option value="${c}" ${c === guess ? 'selected' : ''}>${x[2]} (${c})</option>`).join('')}</select></div>
         <div><label for="s-cash">Cash you have now</label><input id="s-cash" class="money" inputmode="decimal" autocomplete="off" placeholder="0"><span class="soft">Bank, e-wallet and pocket together. A rough figure is fine, and you can correct it later.</span></div>
-        <button class="main">Start tracking</button></form></div></section>`;
+        <button class="main">Start tracking</button><div><label for="restore">Or bring back a backup</label><input id="restore" type="file" accept=".json,application/json"></div></form></div></section>`;
     },
     home() {
       const t = L.totals(data), now = L.localDay().slice(0, 7), m = L.month(data, now), last = L.month(data, L.shiftMonth(now, -1));
@@ -403,8 +433,8 @@
         ${done.length ? `<section class="band"><details data-key="done"><summary>Finished (${done.length})</summary>${done.map(card).join('')}</details></section>` : ''}`;
     },
     setup() {
-      return `<section class="field"><div class="band stack"><h1>Setup</h1><p>${store.where === 'account' ? 'Your records are saved privately to your Claude account and show up on any device where you open this page.' : 'Your records are saved only in this browser. Clearing its data deletes them, so download a backup now and then.'}</p></div></section>
-        <section class="band cols"><div class="stack"><h2>Cash balance</h2><p>The tracker thinks you have <b>${h(money(L.cash(data)))}</b> in cash. If that’s drifted from reality, put in the true figure.</p><button data-act="cash">Correct my cash balance</button></div>
+      return `<section class="field"><div class="band stack"><h1>Setup</h1><p>${WHERE[store.where]()}</p></div></section>
+        <section class="band cols">${phoneBox()}<div class="stack"><h2>Cash balance</h2><p>The tracker thinks you have <b>${h(money(L.cash(data)))}</b> in cash. If that’s drifted from reality, put in the true figure.</p><button data-act="cash">Correct my cash balance</button></div>
         <div class="stack"><h2>Currency</h2><div><label for="ccy">Show amounts in</label><select id="ccy">${Object.entries(L.CUR).map(([c, x]) => `<option value="${c}" ${c === code ? 'selected' : ''}>${x[2]} (${c})</option>`).join('')}</select><span class="hint">This changes the label only. Amounts aren’t converted.</span></div></div>
         <div class="stack"><h2>Your data</h2><div class="row"><button data-export="json">Download backup</button><button data-export="csv">Download for spreadsheet</button></div><div><label for="restore">Restore from a backup</label><input id="restore" type="file" accept=".json,application/json"><span class="hint">Adds what’s in the file. Records with the same identity are replaced, and nothing else is removed.</span></div></div></section>`;
     },
@@ -481,6 +511,7 @@
     const s = b.dataset;
     if (s.act) F[s.act](s.id);
     else if (s.settle !== undefined) { b.disabled = true; settlePlan(s.id, !!s.settle); }
+    else if (s.phone) { if (s.phone === 'next') { phoneAt++; render(); } else askPhone(s.phone === 'on'); }
     else if (s.go) location.hash = s.go;
     else if (s.month) { ui.month = s.month; ui.q = ui.type = ''; location.hash = 'money'; }
     else if (s.shift) { ui.month = L.shiftMonth(ui.month, Number(s.shift)); render(); }
@@ -541,7 +572,7 @@
   function keepDraft() {
     window.claude?.hot?.snapshot?.(() => {
       const el = form ? dlg : $('start');
-      return { ui, form: form ? form.kind : null, values: el ? [...el.querySelectorAll('input,select')].map(e => [e.id, e.type === 'radio' || e.type === 'checkbox' ? e.checked : e.value, e.dataset.touched || '']) : [] };
+      return { ui, form: form ? form.kind : null, values: el ? [...el.querySelectorAll('input:not([type=file]),select')].map(e => [e.id, e.type === 'radio' || e.type === 'checkbox' ? e.checked : e.value, e.dataset.touched || '']) : [] };
     });
   }
   function putBack() {
@@ -573,6 +604,7 @@
     }, status);
     if (!store) { main.innerHTML = '<p class="band">Sign in to Claude to use this tracker. Your records need an account to be saved to.</p>'; return; }
     render(); putBack();
+    if (store.where === 'computer') askPhone();
   };
   if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data);
 }

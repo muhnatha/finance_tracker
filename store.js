@@ -1,6 +1,7 @@
-// Where records are kept. Same interface in both places:
+// Where records are kept. Same interface everywhere:
+//   server.js     a file on the person's computer, also reached from their phone over Wi-Fi
 //   on claude.ai  a private database that follows the person to every device
-//   elsewhere     this browser's localStorage
+//   a plain file  this browser's localStorage
 (function () {
   'use strict';
   const KEY = 'finance-tracker-v1';
@@ -20,6 +21,29 @@
         localStorage.setItem(KEY, JSON.stringify(next));
         docs = next;
         onDocs(docs);
+      },
+    };
+  }
+
+  // Served by server.js? Resolves null on any other website.
+  async function computer(onDocs, onStatus) {
+    const get = async () => { const r = await fetch('api/records', { cache: 'no-store' }); return r.ok ? r.json() : null; };
+    let first;
+    try { first = await get(); } catch { return null; }
+    if (!first || first.app !== 'finance-tracker') return null;
+    onDocs(first.docs);
+    // Hears about changes made on the other device, and notices when the program stops.
+    const live = new EventSource('api/changes');
+    live.onmessage = async () => {
+      try { const now = await get(); if (now) { onStatus(''); onDocs(now.docs); } } catch { /* onerror says so */ }
+    };
+    live.onerror = () => onStatus(first.where === 'phone' ? 'Your computer can’t be reached. Check that you’re on the same Wi-Fi, or scan its code again.' : 'The tracker has stopped on this computer. Open its start file again, then reload this page.');
+    return {
+      where: first.where, folder: first.folder,
+      async put(doc, items) {
+        const r = await fetch('api/records', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ doc, items }) });
+        if (!r.ok) throw new Error('not saved');
+        onDocs((await r.json()).docs);
       },
     };
   }
@@ -61,5 +85,6 @@
   }
 
   window.openStore = async (onDocs, onStatus) =>
-    window.claude && window.claude.use ? hosted(onDocs, onStatus) : local(d => onDocs(d, true));
+    window.claude && window.claude.use ? hosted(onDocs, onStatus)
+      : (/^http/.test(location.protocol) && await computer(d => onDocs(d, true), onStatus)) || local(d => onDocs(d, true));
 })();
