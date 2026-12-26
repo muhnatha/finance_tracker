@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>My money tracker</title>
+<meta name="claude:search" content="A personal finance tracker for income, spending, investments and money lent to friends. The person records entries, updates what each investment is worth, and ticks off repayments as they arrive. Black and white with a mint panel showing the total. Also called a budget app, expense tracker, money log or loan tracker.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <nav aria-label="Sections">
+    <a href="#home">Overview</a><a href="#money">In and out</a><a href="#invest">Investments</a><a href="#lent">Lent</a><a href="#setup">Setup</a>
+  </nav>
+</header>
+<p id="status" role="status" hidden></p>
+<main id="main"><p class="band">Loading your records…</p></main>
+<dialog id="dlg" aria-labelledby="dlgtitle"></dialog>
+<div id="toast" role="status" hidden></div>
+<script src="logic.js"></script>
+<script src="store.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

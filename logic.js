@@ -1,0 +1,177 @@
+// Money rules, with no page code, so they can be tested with `npm test`.
+//
+// Stored shape: a map of documents, each { items: { id: record | null } }.
+//   tx-YYYY-MM  income and spending of that month
+//   loans       money lent to people
+//   inv         investments
+//   prefs       one item, "main": currency and cash balance
+// A null item is a deleted one (saving merges, so a key cannot be dropped).
+(function (root) {
+  'use strict';
+
+  const num = v => (typeof v === 'number' && isFinite(v) ? v : 0);
+  const str = v => (typeof v === 'string' ? v : '');
+  const day = v => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '1970-01-01');
+  const round = n => Math.round(n * 100) / 100;
+  const sum = (list, f) => round(list.reduce((a, x) => a + f(x), 0));
+  const list = v => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []);
+  const byTime = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.at - b.at);
+
+  function localDay(d = new Date()) {
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
+  function shiftMonth(month, by) {
+    const [y, m] = month.split('-').map(Number);
+    return localDay(new Date(y, m - 1 + by, 1)).slice(0, 7);
+  }
+
+  // Turn stored documents into clean lists. Nothing in them is trusted to be well formed.
+  function read(docs) {
+    const out = { tx: [], loans: [], inv: [], prefs: null };
+    const entry = x => ({ id: str(x.id), date: day(x.date), at: num(x.at) });
+    const items = d => Object.entries((d && d.items) || {}).filter(([, v]) => v && typeof v === 'object');
+    for (const [name, doc] of Object.entries(docs)) {
+      if (/^tx-\d{4}-\d{2}$/.test(name)) {
+        for (const [id, t] of items(doc)) {
+          out.tx.push({ ...entry(t), id, doc: name, type: t.type === 'in' ? 'in' : 'out', amount: num(t.amount), cat: str(t.cat) || 'Other', note: str(t.note) });
+        }
+      } else if (name === 'loans') {
+        for (const [id, l] of items(doc)) {
+          out.loans.push({
+            ...entry(l), id, name: str(l.name) || 'Someone', amount: num(l.amount), due: l.due ? day(l.due) : '', note: str(l.note),
+            offCash: l.offCash === true, forgiven: l.forgiven === true,
+            pays: list(l.pays).map(p => ({ ...entry(p), amount: num(p.amount) })).sort(byTime),
+          });
+        }
+      } else if (name === 'inv') {
+        for (const [id, v] of items(doc)) {
+          out.inv.push({
+            id, at: num(v.at), name: str(v.name) || 'Investment', kind: str(v.kind) || 'Other',
+            moves: list(v.moves).map(m => ({ ...entry(m), amount: num(m.amount), offCash: m.offCash === true })).sort(byTime),
+            values: list(v.values).map(x => ({ ...entry(x), value: num(x.value) })).sort(byTime),
+          });
+        }
+      } else if (name === 'prefs') {
+        const p = doc && doc.items && doc.items.main;
+        if (p) out.prefs = { currency: str(p.currency) || 'USD', cash: num(p.cash), since: day(p.since), sinceAt: num(p.sinceAt) };
+      }
+    }
+    out.tx.sort((a, b) => byTime(b, a));
+    return out;
+  }
+
+  // ---- Loans ----
+  const repaid = l => sum(l.pays, p => p.amount);
+  const remaining = l => round(Math.max(0, l.amount - repaid(l)));
+  const owed = l => (l.forgiven ? 0 : remaining(l));
+
+  // ---- Investments. A move is money put in (+) or taken out (-); a value is what it was worth. ----
+  function investedAt(v, date = '9999') {
+    return sum(v.moves.filter(m => m.date <= date), m => m.amount);
+  }
+  // The last value entered, plus any money moved since then.
+  function valueAt(v, date = '9999') {
+    const last = v.values.filter(x => x.date <= date).at(-1);
+    const moves = v.moves.filter(m => m.date <= date && (!last || byTime(m, last) > 0));
+    return round((last ? last.value : 0) + sum(moves, m => m.amount));
+  }
+  function progress(v) {
+    const invested = investedAt(v), value = valueAt(v), gain = round(value - invested);
+    const putIn = sum(v.moves.filter(m => m.amount > 0), m => m.amount);
+    return { invested, value, gain, putIn, pct: putIn ? (gain / putIn) * 100 : 0, checked: v.values.length ? v.values.at(-1).date : '' };
+  }
+  function history(invs, today) {
+    const dates = new Set();
+    for (const v of invs) for (const x of [...v.moves, ...v.values]) dates.add(x.date);
+    if (dates.size) dates.add(today);
+    return [...dates].filter(d => d <= today).sort().map(date => ({ date, invested: sum(invs, v => investedAt(v, date)), value: sum(invs, v => valueAt(v, date)) }));
+  }
+
+  // ---- Cash: the balance the user stated, plus everything recorded as happening after that. ----
+  function cash(data) {
+    const p = data.prefs;
+    if (!p) return 0;
+    const after = x => x.date > p.since || (x.date === p.since && x.at > p.sinceAt);
+    let n = p.cash;
+    for (const t of data.tx) if (after(t)) n += t.type === 'in' ? t.amount : -t.amount;
+    for (const l of data.loans) {
+      if (after(l) && !l.offCash) n -= l.amount;
+      for (const x of l.pays) if (after(x)) n += x.amount;
+    }
+    for (const v of data.inv) for (const m of v.moves) if (after(m) && !m.offCash) n -= m.amount;
+    return round(n);
+  }
+  function totals(data) {
+    const c = cash(data), invest = sum(data.inv, v => valueAt(v)), lent = sum(data.loans, owed);
+    return { cash: c, invest, lent, all: round(c + invest + lent) };
+  }
+
+  // Lending and investing are reported beside income and spending, never inside them.
+  function month(data, m) {
+    const inM = x => x.date.slice(0, 7) === m;
+    const tx = data.tx.filter(inM);
+    const cats = type => {
+      const o = new Map();
+      for (const t of tx) if (t.type === type) o.set(t.cat, round((o.get(t.cat) || 0) + t.amount));
+      return [...o].map(([cat, amount]) => ({ cat, amount })).sort((a, b) => b.amount - a.amount);
+    };
+    const income = sum(tx.filter(t => t.type === 'in'), t => t.amount);
+    const spent = sum(tx.filter(t => t.type === 'out'), t => t.amount);
+    const moves = data.inv.flatMap(v => v.moves).filter(inM);
+    return {
+      tx, income, spent, left: round(income - spent), inCats: cats('in'), outCats: cats('out'),
+      lent: sum(data.loans.filter(inM), l => l.amount),
+      back: sum(data.loans.flatMap(l => l.pays).filter(inM), p => p.amount),
+      invested: sum(moves.filter(x => x.amount > 0), x => x.amount),
+      withdrawn: -sum(moves.filter(x => x.amount < 0), x => x.amount) || 0,
+    };
+  }
+
+  // ---- Typing amounts the way the currency writes them (1.500.000 or 1,500,000.50) ----
+  const CUR = {
+    IDR: ['id-ID', 0, 'Indonesian rupiah'], MYR: ['en-MY', 2, 'Malaysian ringgit'], SGD: ['en-SG', 2, 'Singapore dollar'],
+    USD: ['en-US', 2, 'US dollar'], EUR: ['de-DE', 2, 'Euro'], GBP: ['en-GB', 2, 'British pound'], AUD: ['en-AU', 2, 'Australian dollar'],
+    JPY: ['ja-JP', 0, 'Japanese yen'], INR: ['en-IN', 2, 'Indian rupee'], PHP: ['en-PH', 2, 'Philippine peso'], THB: ['en-US', 2, 'Thai baht'],
+  };
+  const cur = code => CUR[code] || CUR.USD;
+  const decimalMark = code => (cur(code)[0] === 'de-DE' || cur(code)[0] === 'id-ID' ? ',' : '.');
+  function parseAmount(text, code) {
+    const d = decimalMark(code);
+    const s = [...String(text)].filter(c => /\d/.test(c) || c === d).join('').replace(d, '.');
+    const n = Number(s);
+    return s && isFinite(n) ? round(n) : 0;
+  }
+  function typeAmount(text, code) {
+    const [loc, dec] = cur(code), d = decimalMark(code);
+    const clean = [...String(text)].filter(c => /\d/.test(c) || (dec && c === d)).join('').slice(0, 16);
+    if (!clean) return '';
+    const [a, ...b] = clean.split(d);
+    return new Intl.NumberFormat(loc).format(Number(a || 0)) + (b.length ? d + b.join('').slice(0, dec) : '');
+  }
+  const showAmount = (n, code) => typeAmount(String(n).replace('.', decimalMark(code)), code);
+
+  function csv(data) {
+    // A leading = + - @ would run as a formula when a spreadsheet opens the file.
+    const cell = v => {
+      const s = typeof v === 'number' ? String(v) : String(v).replace(/^([=+\-@\t\r])/, "'$1");
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const rows = [];
+    for (const t of data.tx) rows.push([t.date, t.type === 'in' ? 'Income' : 'Spending', t.amount, t.cat, t.note]);
+    for (const l of data.loans) {
+      rows.push([l.date, 'Lent', l.amount, l.name, l.note]);
+      for (const p of l.pays) rows.push([p.date, 'Got back', p.amount, l.name, '']);
+    }
+    for (const v of data.inv) {
+      for (const m of v.moves) rows.push([m.date, m.amount < 0 ? 'Taken out of investment' : 'Invested', Math.abs(m.amount), v.name, v.kind]);
+      for (const x of v.values) rows.push([x.date, 'Investment value', x.value, v.name, v.kind]);
+    }
+    rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    return [['Date', 'Type', 'Amount', 'Category or name', 'Note'], ...rows].map(r => r.map(cell).join(',')).join('\n');
+  }
+
+  const api = { CUR, cur, localDay, shiftMonth, read, repaid, remaining, owed, investedAt, valueAt, progress, history, cash, totals, month, parseAmount, typeAmount, showAmount, csv, round, sum };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.Logic = api;
+})(globalThis);
