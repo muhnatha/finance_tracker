@@ -78,6 +78,8 @@ fieldset{border:0;padding:0;margin:0}
 dialog{border:0;border-radius:16px;padding:0;width:min(520px,calc(100vw - 24px));max-height:calc(100dvh - 24px);background:var(--bg);color:var(--ink)}
 dialog::backdrop{background:#0009}
 dialog form{padding:24px}
+.qr{display:block;width:min(100%,300px);margin-inline:auto;border-radius:8px}
+.clash{grid-template-columns:1fr 1fr}.clash b{font-size:17px}
 #status{padding:10px max(5vw,16px);background:var(--fill);font-size:15px}
 #toast{position:fixed;z-index:4;left:50%;translate:-50%;bottom:92px;width:max-content;max-width:calc(100vw - 32px);background:var(--ink);color:var(--bg);padding:6px 8px 6px 18px;border-radius:26px;display:flex;align-items:center;gap:8px;min-height:48px}
 #toast button:hover{background:none}

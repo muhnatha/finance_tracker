@@ -1,5 +1,5 @@
 {
   "name": "finance-tracker",
   "private": true,
-  "scripts": { "test": "node --test" }
+  "scripts": { "start": "node server.js --open", "test": "node --test" }
 }

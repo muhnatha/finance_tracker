@@ -272,6 +272,61 @@
     });
   }
 
+  // ---------- computer and phone ----------
+  const LABEL = { amount: 'Amount', name: 'Name', date: 'Date', due: 'Expected back by', note: 'Note', cat: 'Category', type: 'Type', kind: 'Kind', forgiven: 'Written off', offCash: 'Left out of cash', currency: 'Currency' };
+  const showField = (k, v) => (v === null || v === '' ? 'empty' : k === 'amount' ? money(v) : k === 'date' || k === 'due' ? date(String(v)) : k === 'type' ? (v === 'in' ? 'Income' : 'Spending') : typeof v === 'boolean' ? (v ? 'yes' : 'no') : String(v));
+  function conflictCards() {
+    const list = store.conflicts?.() || [];
+    if (!list.length) return '';
+    return `<section class="band" style="padding-bottom:0"><h2>Changed on both devices</h2><p class="soft" style="margin:8px 0 16px">Everything else is merged. Choose which version to keep. Until you do, ${list.some(c => c.deleted) ? 'the computer’s version is used and deleted records are kept' : 'the computer’s version is used'}.</p>${list.map((c, i) => {
+      const doc = c.doc === 'tx' ? data.tx : c.doc === 'loans' ? data.loans : c.doc === 'inv' ? data.inv : [];
+      const rec = doc.find(x => x.id === c.id), what = c.doc === 'prefs' ? 'Settings' : rec ? rec.name || rec.note || rec.cat : 'A deleted record';
+      const side = s => (c.deleted ? (c.deleted === s ? 'Deleted' : 'Edited') : Object.entries(c[s]).map(([k, v]) => `${LABEL[k] || k}: ${showField(k, v)}`).join(', '));
+      return `<article class="record stack"><h3>${h(what)}</h3><div class="keys clash"><div><span class="soft">This phone</span><b>${h(side('mine'))}</b></div><div><span class="soft">Computer</span><b>${h(side('theirs'))}</b></div></div>
+        <div class="row"><button data-keep="mine" data-i="${i}">Keep this phone’s</button><button data-keep="theirs" data-i="${i}">Keep the computer’s</button></div></article>`;
+    }).join('')}</section>`;
+  }
+  async function settle(i, side) {
+    const c = store.conflicts()[i];
+    if (!c) return;
+    const changes = Merge.resolve(docs, c, side);
+    if (changes.length && !(await save(changes))) return;
+    store.settle(c);
+    toast('Version chosen');
+    render();
+  }
+  function syncText() {
+    const s = store.state();
+    if (!s.synced) return 'Not merged with your computer yet.';
+    const when = Date.now() - s.synced < 60000 ? 'just now' : new Date(s.synced).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    return `Last merged ${when}. ${s.waiting ? `${s.waiting} ${s.waiting === 1 ? 'change is' : 'changes are'} waiting on this phone.` : 'Nothing is waiting.'}`;
+  }
+  function showLink(links, i) {
+    dlg.innerHTML = `<div class="stack" style="padding:24px"><h2 id="dlgtitle">Scan this with your phone</h2>
+      <p>Point the phone’s camera at the code and open the link${i ? '' : ' in Chrome'}. Both must be on the same Wi-Fi.</p>${QR.svg(links[i])}
+      ${links.length > 1 ? `<p class="soft">${i ? `This code opens the tracker straight from this computer (${h(new URL(links[i]).hostname)}). It only opens on this Wi-Fi, and its copy is separate from the installed app’s.` : 'Allow access to your local network when Chrome asks. Then choose “Add to Home screen” in Chrome’s menu to open it anywhere, even offline. If it doesn’t connect, try another code.'}</p>` : ''}
+      <p class="soft">The code is a key to your records. Don’t share it.</p>
+      <div class="row"><button class="main" id="formclose">Done</button>${links.length > 1 ? `<button id="nextlink">${i + 1 < links.length ? 'Try another code' : 'Back to the first code'}</button>` : ''}</div></div>`;
+    if (!dlg.open) dlg.showModal();
+    $('nextlink')?.addEventListener('click', () => showLink(links, (i + 1) % links.length));
+  }
+  async function setPhone(on) {
+    try {
+      const links = await store.setPhone(on);
+      if (on) showLink(links, 0); else toast('Phones disconnected');
+    } catch { toast(on ? 'Couldn’t open a connection for the phone.' : 'Couldn’t disconnect. Try again.'); }
+  }
+  const SAVED = {
+    account: () => 'Your records are saved privately to your Claude account and show up on any device where you open this page.',
+    browser: () => 'Your records are saved only in this browser. Clearing its data deletes them, so download a backup now and then.',
+    computer: () => `Your records are saved on this computer, in ${store.file}.`,
+    phone: () => 'This phone keeps its own copy of your records and merges it with your computer when both are on the same Wi-Fi. You can add entries anywhere.',
+  };
+  const DEVICES = {
+    computer: () => `<div class="stack"><h2>Your phone</h2><p>Scan a code to put your records on your phone. Each device keeps its own copy. When they connect, whatever changed on either one is merged into both.</p><div class="row"><button class="main" data-phone="on">Connect my phone</button><button class="text" data-phone="">Disconnect all phones</button></div></div>`,
+    phone: () => `<div class="stack"><h2>Your computer</h2><p id="syncstate">${h(syncText())}</p><p class="soft">Merging happens by itself while this page is open and the tracker is running on your computer.</p><button class="main" data-sync="1">Merge now</button></div>`,
+  };
+
   // ---------- views ----------
   const bars = (rows, colour) => {
     const max = Math.max(...rows.map(r => r.amount), 1);
@@ -294,7 +349,8 @@
         <p class="soft">Lending and investing move cash too, but they don’t count as spending, because the money is still yours.</p></div>
         <form id="start" class="stack"><div><label for="s-cur">Currency</label><select id="s-cur">${Object.entries(L.CUR).map(([c, x]) => `<option value="${c}" ${c === guess ? 'selected' : ''}>${x[2]} (${c})</option>`).join('')}</select></div>
         <div><label for="s-cash">Cash you have now</label><input id="s-cash" class="money" inputmode="decimal" autocomplete="off" placeholder="0"><span class="soft">Bank, e-wallet and pocket together. A rough figure is fine, and you can correct it later.</span></div>
-        <button class="main">Start tracking</button></form></div></section>`;
+        <button class="main">Start tracking</button>
+        <div><label for="restore">Or restore a backup from this tracker</label><input id="restore" type="file" accept=".json,application/json"></div></form></div></section>`;
     },
     home() {
       const t = L.totals(data), now = L.localDay().slice(0, 7), m = L.month(data, now), last = L.month(data, L.shiftMonth(now, -1));
@@ -371,8 +427,8 @@
         ${done.length ? `<section class="band"><details data-key="done"><summary>Finished (${done.length})</summary>${done.map(card).join('')}</details></section>` : ''}`;
     },
     setup() {
-      return `<section class="field"><div class="band stack"><h1>Setup</h1><p>${store.where === 'account' ? 'Your records are saved privately to your Claude account and show up on any device where you open this page.' : 'Your records are saved only in this browser. Clearing its data deletes them, so download a backup now and then.'}</p></div></section>
-        <section class="band cols"><div class="stack"><h2>Cash balance</h2><p>The tracker thinks you have <b>${h(money(L.cash(data)))}</b> in cash. If that’s drifted from reality, put in the true figure.</p><button data-act="cash">Correct my cash balance</button></div>
+      return `<section class="field"><div class="band stack"><h1>Setup</h1><p>${h(SAVED[store.where]())}</p></div></section>
+        <section class="band cols">${DEVICES[store.where]?.() || ''}<div class="stack"><h2>Cash balance</h2><p>The tracker thinks you have <b>${h(money(L.cash(data)))}</b> in cash. If that’s drifted from reality, put in the true figure.</p><button data-act="cash">Correct my cash balance</button></div>
         <div class="stack"><h2>Currency</h2><div><label for="ccy">Show amounts in</label><select id="ccy">${Object.entries(L.CUR).map(([c, x]) => `<option value="${c}" ${c === code ? 'selected' : ''}>${x[2]} (${c})</option>`).join('')}</select><span class="hint">This changes the label only. Amounts aren’t converted.</span></div></div>
         <div class="stack"><h2>Your data</h2><div class="row"><button data-export="json">Download backup</button><button data-export="csv">Download for spreadsheet</button></div><div><label for="restore">Restore from a backup</label><input id="restore" type="file" accept=".json,application/json"><span class="hint">Adds what’s in the file. Records with the same identity are replaced, and nothing else is removed.</span></div></div></section>`;
     },
@@ -433,7 +489,7 @@
     const v = view(), act = document.activeElement, focus = main.contains(act) ? act.id : '', caret = focus && act.type === 'search' ? act.selectionStart : null;
     const open = new Set([...main.querySelectorAll('details[open]')].map(d => d.dataset.key));
     charts = [];
-    main.innerHTML = V[v]() + (v === 'home' || v === 'money' ? '<button class="main fab" data-act="tx">Add entry</button>' : '');
+    main.innerHTML = (v === 'home' || v === 'setup' ? conflictCards() : '') + V[v]() + (v === 'home' || v === 'money' ? '<button class="main fab" data-act="tx">Add entry</button>' : '');
     for (const d of main.querySelectorAll('details')) d.open = open.has(d.dataset.key);
     for (const c of charts) if ($('plot')?.classList.contains('plot')) c();
     for (const a of document.querySelectorAll('nav a')) a.getAttribute('href') === '#' + v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
@@ -454,6 +510,9 @@
     else if (s.forgive !== undefined) change('loans', s.id, { ...raw('loans', s.id), forgiven: !!s.forgive }, s.forgive ? 'Written off. It no longer counts as yours.' : 'Counted as owed to you again');
     else if (s.drop) { const d = s.drop === 'pays' ? 'loans' : 'inv', r = raw(d, s.id); r[s.drop] = r[s.drop].filter(x => x.id !== s.sub); change(d, s.id, r, 'Deleted'); }
     else if (s.export) exportData(s.export);
+    else if (s.keep) settle(Number(s.i), s.keep);
+    else if (s.phone !== undefined) setPhone(!!s.phone);
+    else if (s.sync) store.sync().then(ok => toast(ok ? 'Merged with your computer' : 'Your computer can’t be reached right now'));
   });
   main.addEventListener('input', e => {
     const t = e.target;
@@ -539,7 +598,17 @@
       queueMicrotask(() => { if (store) { render(); putBack(); } });
     }, status);
     if (!store) { main.innerHTML = '<p class="band">Sign in to Claude to use this tracker. Your records need an account to be saved to.</p>'; return; }
+    store.whenSynced?.(how => {
+      if (store.where === 'computer') { if (dlg.open && dlg.querySelector('.qr')) { dlg.close(); toast('Phone connected and merged'); } return; }
+      if (how === 'first') toast('Connected and merged with your computer');
+      if (how === 'conflict') toast('Merged. Something changed on both devices: see Overview.');
+      if ($('syncstate')) $('syncstate').textContent = syncText();
+    });
     render(); putBack();
+    // Keep a copy of the app itself, so it opens without a connection. The computer always has its own.
+    if (navigator.serviceWorker && (store.where === 'phone' || (store.where === 'browser' && location.protocol === 'https:'))) {
+      navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(r => r.active.postMessage('refresh')).catch(() => {});
+    }
   };
   if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data);
 }
