@@ -463,7 +463,12 @@
     },
     plan() {
       const m = ui.plan, today = L.localDay(), now = today.slice(0, 7), p = L.plan(data, m, today), prev = L.shiftMonth(m, -1), real = L.month(data, m);
-      const head = `<div class="row between"><h1>${h(monthName(m))}</h1><div class="row"><button class="icon" data-plan="-1" aria-label="Previous month">‹</button><button class="icon" data-plan="1" aria-label="Next month">›</button></div></div>`;
+      // Last year to five years on, stretched to reach the month shown and every month planned.
+      const known = [Number(now.slice(0, 4)) - 1, Number(now.slice(0, 4)) + 5, ...[m, ...Object.keys(data.plans)].map(k => Number(k.slice(0, 4)))].sort((a, b) => a - b);
+      const years = Array.from({ length: known.at(-1) - known[0] + 1 }, (_, i) => known[0] + i);
+      const head = `<div class="row between"><h1>${h(monthName(m))}</h1><div class="row"><button class="icon" data-plan="-1" aria-label="Previous month">‹</button><button class="icon" data-plan="1" aria-label="Next month">›</button></div></div>
+        <div class="pick"><div><label for="pmonth">Month to plan</label><select id="pmonth">${Array.from({ length: 12 }, (_, i) => `${m.slice(0, 4)}-${String(i + 1).padStart(2, '0')}`).map(k => `<option value="${k.slice(5)}" ${k === m ? 'selected' : ''}>${monthName(k, { month: 'long' })}${data.plans[k] ? ' (planned)' : ''}</option>`).join('')}</select></div>
+        <div><label for="pyear">Year</label><select id="pyear">${years.map(y => `<option ${y === Number(m.slice(0, 4)) ? 'selected' : ''}>${y}</option>`).join('')}</select></div></div>`;
       if (!p) return `<section class="field"><div class="band stack">${head}<p style="max-width:60ch">No plan for this month yet. Say what you expect to earn and how much of it to keep. The rest is shared out over the weeks, and what you spend counts against each week.</p>
         <div class="row"><button class="main" data-act="plan" data-id="${m}">Plan this month</button>${data.plans[prev] ? `<button data-copy="${m}">Copy the plan from ${h(monthName(prev, { month: 'long' }))}</button>` : ''}</div></div></section>`;
       const w = p.week, over = p.left < 0, behind = w ? -L.sum(p.weeks.filter(x => x.when === 'past'), x => x.left) : 0;
@@ -624,6 +629,7 @@
     const t = e.target;
     if (t.id === 'theme') setTheme(t.value);
     if (t.id === 'ftype') { ui.type = t.value; render(); }
+    if (t.id === 'pmonth' || t.id === 'pyear') { ui.plan = `${$('pyear').value}-${$('pmonth').value}`; render(); }
     if (t.id === 'finv') { ui.inv = t.value; render(); }
     if (t.id === 's-cur') $('s-cash').value = L.typeAmount($('s-cash').value.replace(/\D/g, ''), t.value);
     if (t.id === 'ccy') change('prefs', 'main', { ...raw('prefs', 'main'), currency: t.value }, 'Currency changed');
