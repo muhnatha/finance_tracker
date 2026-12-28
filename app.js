@@ -8,10 +8,10 @@
     in: ['Salary', 'Freelance', 'Business', 'Gift', 'Interest', 'Other'],
   };
   const KINDS = ['Mutual fund', 'Stocks', 'Gold', 'Crypto', 'Bonds', 'Deposit', 'Other'];
-  const VIEWS = ['home', 'money', 'invest', 'lent', 'setup'];
+  const VIEWS = ['home', 'money', 'plan', 'invest', 'lent', 'setup'];
 
   let docs = {}, data = L.read({}), store = null, ready = false, seen = false, dead = false;
-  const ui = { month: L.localDay().slice(0, 7), type: '', q: '', inv: '' };
+  const ui = { month: L.localDay().slice(0, 7), plan: L.localDay().slice(0, 7), type: '', q: '', inv: '' };
   let code = 'USD', charts = [];
 
   // ---------- formatting ----------
@@ -55,7 +55,7 @@
       if (said) toast(said, undo);
       return true;
     } catch (e) {
-      toast(e && e.code === 'quota_exceeded' ? 'Not saved: storage is full.' : 'Not saved. Check your connection and try again.');
+      toast(e && e.code === 'outdated' ? 'Not saved: the tracker was updated. Stop it and run npm start again.' : e && e.code === 'quota_exceeded' ? 'Not saved: storage is full.' : 'Not saved. Check your connection and try again.');
       return false;
     }
   }
@@ -254,6 +254,33 @@
         check: o => (o.amount > worth ? `That’s more than the ${money(worth)} it’s worth. Update the value first.` : ''),
       }, o => ({ amount: -o.amount }), o => `${money(o.amount)} taken out of ${v.name}`);
     },
+    plan(m) {
+      const p = data.plans[m], before = L.month(data, L.shiftMonth(m, -1)).income;
+      openForm({
+        kind: ['plan', m], title: `Plan for ${monthName(m)}`, intro: 'What you don’t keep is shared out over the weeks. A plan never changes your balances.',
+        fields: [
+          { id: 'income', type: 'money', label: 'Income you expect', value: p?.income, hint: 'If none is coming, enter what you’ll use from your savings.', quick: before ? [[`Same as ${monthName(L.shiftMonth(m, -1), { month: 'long' })}`, before]] : null },
+          { id: 'save', type: 'money', label: 'How much of it to keep (optional)', value: p?.save, optional: true, hint: 'Money you invest or lend counts as kept.' },
+        ],
+        check: o => (o.save > o.income ? 'You can’t keep more than the income you expect.' : ''),
+        submit(o) {
+          const old = p ? raw('plan', m) : null;
+          return save([['plan', m, { ...old, income: o.income, save: o.save }]], 'Plan saved', () => save([['plan', m, old]], 'Put back'));
+        },
+        remove: p && (() => change('plan', m, null, 'Plan deleted')),
+      });
+    },
+    week(id) {
+      const [m, n] = id.split('_'), w = data.plans[m].weeks[n - 1];
+      openForm({
+        kind: ['week', id], title: `Week ${n}, ${weekDays(m, L.plan(data, m, L.localDay()).weeks[n - 1])}`,
+        fields: [
+          { id: 'limit', type: 'money', label: 'Most to spend this week (optional)', optional: true, zero: true, value: w.limit ?? undefined, hint: 'Leave it empty to share out what the other weeks leave.' },
+          { id: 'note', type: 'text', label: 'What’s coming up (optional)', value: w.note, optional: true, hint: 'Such as rent, a bill or a birthday.' },
+        ],
+        submit: o => change('plan', m, { ...raw('plan', m), ['w' + n]: o.limitGiven ? o.limit : null, ['n' + n]: o.note }, `Week ${n} saved`),
+      });
+    },
     cash() {
       openForm({
         kind: ['cash', ''], title: 'Correct my cash balance', intro: 'Enter what you have right now, in bank, e-wallet and pocket together. Your entries stay as they are.',
@@ -287,14 +314,15 @@
   const themeButton = () => `<button class="icon" id="themebutton" data-theme-to="${isDark() ? 'light' : 'dark'}" aria-label="Switch to ${isDark() ? 'light' : 'dark'} mode" title="Switch to ${isDark() ? 'light' : 'dark'} mode"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle" aria-hidden="true">${isDark() ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>' : '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/>'}</svg></button>`;
 
   // ---------- computer and phone ----------
-  const LABEL = { amount: 'Amount', name: 'Name', date: 'Date', due: 'Expected back by', note: 'Note', cat: 'Category', type: 'Type', kind: 'Kind', forgiven: 'Written off', offCash: 'Left out of cash', currency: 'Currency' };
-  const showField = (k, v) => (v === null || v === '' ? 'empty' : k === 'amount' ? money(v) : k === 'date' || k === 'due' ? date(String(v)) : k === 'type' ? (v === 'in' ? 'Income' : 'Spending') : typeof v === 'boolean' ? (v ? 'yes' : 'no') : String(v));
+  const LABEL = { amount: 'Amount', name: 'Name', date: 'Date', due: 'Expected back by', note: 'Note', cat: 'Category', type: 'Type', kind: 'Kind', forgiven: 'Written off', offCash: 'Left out of cash', currency: 'Currency',
+    income: 'Expected income', save: 'Amount to keep', ...Object.fromEntries([1, 2, 3, 4, 5].flatMap(i => [['w' + i, `Week ${i} limit`], ['n' + i, `Week ${i} note`]])) };
+  const showField = (k, v) => (v === null || v === '' ? 'empty' : /^(amount|income|save|w\d)$/.test(k) ? money(v) : k === 'date' || k === 'due' ? date(String(v)) : k === 'type' ? (v === 'in' ? 'Income' : 'Spending') : typeof v === 'boolean' ? (v ? 'yes' : 'no') : String(v));
   function conflictCards() {
     const list = store.conflicts?.() || [];
     if (!list.length) return '';
     return `<section class="band" style="padding-bottom:0"><h2>Changed on both devices</h2><p class="soft" style="margin:8px 0 16px">Everything else is merged. Choose which version to keep. Until you do, ${list.some(c => c.deleted) ? 'the computer’s version is used and deleted records are kept' : 'the computer’s version is used'}.</p>${list.map((c, i) => {
       const doc = c.doc === 'tx' ? data.tx : c.doc === 'loans' ? data.loans : c.doc === 'inv' ? data.inv : [];
-      const rec = doc.find(x => x.id === c.id), what = c.doc === 'prefs' ? 'Settings' : rec ? rec.name || rec.note || rec.cat : 'A deleted record';
+      const rec = doc.find(x => x.id === c.id), what = c.doc === 'plan' ? `Plan for ${monthName(c.id)}` : c.doc === 'prefs' ? 'Settings' : rec ? rec.name || rec.note || rec.cat : 'A deleted record';
       const side = s => (c.deleted ? (c.deleted === s ? 'Deleted' : 'Edited') : Object.entries(c[s]).map(([k, v]) => `${LABEL[k] || k}: ${showField(k, v)}`).join(', '));
       return `<article class="record stack"><h3>${h(what)}</h3><div class="keys clash"><div><span class="soft">This phone</span><b>${h(side('mine'))}</b></div><div><span class="soft">Computer</span><b>${h(side('theirs'))}</b></div></div>
         <div class="row"><button data-keep="mine" data-i="${i}">Keep this phone’s</button><button data-keep="theirs" data-i="${i}">Keep the computer’s</button></div></article>`;
@@ -350,8 +378,11 @@
     const sub = [t.note && t.cat, withDate && date(t.date)].filter(Boolean).join(' · ');
     return `<li><button class="item" data-act="tx" data-id="${h(t.id)}"><b>${h(t.note || t.cat)}</b><span class="amt ${t.type === 'in' ? 'good' : ''}">${h((t.type === 'in' ? '+' : '−') + money(t.amount))}</span>${sub ? `<span class="soft">${h(sub)}</span>` : ''}</button></li>`;
   };
+  const weekDays = (m, w) => `${w.from === w.to ? '' : w.from + '–'}${w.to} ${monthName(m, { month: 'short' })}`;
   const daysLate = l => (l.due && L.owed(l) ? daysAgo(l.due) : null);
   const dueText = l => { const n = daysLate(l); return n === null ? '' : n > 0 ? `${n} ${n === 1 ? 'day' : 'days'} late` : n === 0 ? 'due today' : `due ${date(l.due)}`; };
+
+  const filled = w => (w.limit ? Math.min(100, (w.spent / w.limit) * 100) : w.spent ? 100 : 0);
 
   const V = {
     welcome() {
@@ -389,7 +420,9 @@
       const gains = data.inv.map(L.progress), gain = L.sum(gains, x => x.gain), putIn = L.sum(gains, x => x.putIn);
       const lent = L.sum(open, l => l.amount), back = L.sum(open, L.repaid);
       const tile = (name, value, note, extra = '') => `<div class="tile"><span class="soft">${name}</span><b>${h(value)}</b>${extra}${note ? `<span class="soft">${h(note)}</span>` : ''}</div>`;
+      const wk = L.plan(data, now, today)?.week;
       const tiles = [
+        wk ? tile(wk.left < 0 ? 'Over this week’s plan' : 'Left this week', money(Math.abs(wk.left)), `${money(wk.spent)} of ${money(wk.limit)} spent`, `<span class="track"><i style="width:${filled(wk)}%;background:var(--${wk.left < 0 ? 'bad' : 'orange'})"></i></span>`) : '',
         tile('Income', money(m.income), last.income ? `${money(last.income)} last month` : ''),
         tile('Spending', money(m.spent), p.before ? (gap ? `${money(Math.abs(gap))} ${gap > 0 ? 'more' : 'less'} than by day ${day} last month` : `Same as by day ${day} last month`) : ''),
         tile('Kept from income', kept(m), m.income ? `${money(m.left)}${last.income ? `. Last month ${kept(last)}` : ''}` : 'Shows once you add income'),
@@ -427,6 +460,23 @@
         ${(q || ui.type) && rows.length ? `<p class="soft" style="margin-top:14px">${rows.length} ${rows.length === 1 ? 'entry' : 'entries'}, ${h(signed(net))}</p>` : ''}
         ${days.map(d => `<h3 class="dayhead">${h(toDate(d).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' }))}</h3><ul class="list">${rows.filter(t => t.date === d).map(t => txRow(t)).join('')}</ul>`).join('') || `<p class="soft" style="margin-top:20px">${m.tx.length ? 'Nothing matches that search.' : 'Nothing recorded in this month.'}</p>`}</div>
         <div class="stack"><h2>Spending by category</h2>${m.outCats.length ? bars(m.outCats, 'orange') : '<p class="soft">No spending in this month.</p>'}${m.inCats.length ? `<h2 style="margin-top:36px">Income by category</h2>${bars(m.inCats, 'blue')}` : ''}</div></section>`;
+    },
+    plan() {
+      const m = ui.plan, today = L.localDay(), now = today.slice(0, 7), p = L.plan(data, m, today), prev = L.shiftMonth(m, -1), real = L.month(data, m);
+      const head = `<div class="row between"><h1>${h(monthName(m))}</h1><div class="row"><button class="icon" data-plan="-1" aria-label="Previous month">‹</button><button class="icon" data-plan="1" aria-label="Next month">›</button></div></div>`;
+      if (!p) return `<section class="field"><div class="band stack">${head}<p style="max-width:60ch">No plan for this month yet. Say what you expect to earn and how much of it to keep. The rest is shared out over the weeks, and what you spend counts against each week.</p>
+        <div class="row"><button class="main" data-act="plan" data-id="${m}">Plan this month</button>${data.plans[prev] ? `<button data-copy="${m}">Copy the plan from ${h(monthName(prev, { month: 'long' }))}</button>` : ''}</div></div></section>`;
+      const w = p.week, over = p.left < 0, behind = w ? -L.sum(p.weeks.filter(x => x.when === 'past'), x => x.left) : 0;
+      const goal = (name, got, want, colour) => `<li><span>${name}</span><span class="amt">${h(money(got))} of ${h(money(want))}</span><span class="track"><i style="width:${want ? Math.max(0, Math.min(100, (got / want) * 100)) : 0}%;background:var(--${colour})"></i></span></li>`;
+      return `<section class="field"><div class="band hero">${head}<div><p>${over ? 'Over the plan by' : m > now ? 'To spend' : m < now ? 'Left unspent' : 'Left to spend this month'}</p><p class="big">${h(money(Math.abs(p.left)))}</p>${w ? `<p style="margin-top:8px;font-weight:500">${w.left > 0 ? h(`${money(w.left)} left this week, ${w.daysLeft === 1 ? 'which ends today' : `about ${money(w.left / w.daysLeft, { maximumFractionDigits: 0 })} a day for ${w.daysLeft} days`}`) : w.left ? h(`This week is over its limit by ${money(-w.left)}`) : 'Nothing left for this week'}</p>` : ''}</div>
+        <div class="keys">${[['Income expected', p.income], ['To keep', p.save], ['To spend', p.limit]].map(x => `<div><span class="soft">${x[0]}</span><b>${h(money(x[1]))}</b></div>`).join('')}</div>
+        <div class="row"><button class="main" data-act="plan" data-id="${m}">Change plan</button></div></div></section>
+        <section class="band cols"><div class="stack"><h2>Week by week</h2>
+        ${p.gap > 0 ? `<p class="bad">Your weeks add up to ${h(money(p.gap))} more than you have to spend. Lower a week, or keep less.</p>` : p.gap < 0 ? `<p class="soft">${h(money(-p.gap))} isn’t in any week yet.</p>` : ''}
+        ${behind > 0 && !over ? `<p>Earlier weeks went over by ${h(money(behind))} in all. Spend that much less in the weeks left to stay on plan.</p>` : ''}
+        <ul class="list">${p.weeks.map(x => `<li><button class="item week" data-act="week" data-id="${m}_${x.n}"${x.when === 'now' ? ' aria-current="true"' : ''}><b>Week ${x.n}${x.when === 'now' ? ' · now' : ''}</b><span class="amt">${h(money(x.limit))}</span><span class="soft">${h(weekDays(m, x))}${x.shared ? '' : ' · set by you'}</span><span class="soft amt">${x.when === 'ahead' && !x.spent ? '' : h(x.left < 0 ? `${money(-x.left)} over` : `${money(x.left)} left`)}</span><span class="track"><i style="width:${filled(x)}%;background:var(--${x.left < 0 ? 'bad' : 'orange'})"></i></span>${x.spent ? `<span class="soft">${h(money(x.spent))} spent</span>` : ''}${x.note ? `<span class="note">${h(x.note)}</span>` : ''}</button></li>`).join('')}</ul><p class="soft">Tap a week to set its limit or note what’s coming up.</p></div>
+        <div class="stack"><h2>${m > now ? 'Your goals' : 'How it’s going'}</h2><ul class="bars">${goal('Income', real.income, p.income, 'blue')}${p.save ? goal('Kept', real.left, p.save, 'blue') : ''}${goal('Spending', p.spent, p.limit, over ? 'bad' : 'orange')}</ul>
+        ${m === now && p.save ? '<p class="soft">Kept is income minus spending so far, so it falls as the month goes on.</p>' : ''}</div></section>`;
     },
     invest() {
       if (!data.inv.length) return `<section class="field"><div class="band stack"><h1>See if your investments are growing</h1><p style="max-width:60ch">You only need two numbers: what you put in, and what it’s worth now. About once a month, open the app where you hold it, read the total and enter it here. The gain or loss and the chart follow from that.</p><button class="main" data-act="inv">Add an investment</button></div></section>`;
@@ -536,7 +586,7 @@
     const v = view(), act = document.activeElement, focus = main.contains(act) ? act.id : '', caret = focus && act.type === 'search' ? act.selectionStart : null;
     const open = new Set([...main.querySelectorAll('details[open]')].map(d => d.dataset.key));
     charts = [];
-    main.innerHTML = (v === 'home' || v === 'setup' ? conflictCards() : '') + V[v]() + (v === 'home' || v === 'money' ? '<button class="main fab" data-act="tx">Add entry</button>' : '');
+    main.innerHTML = (v === 'home' || v === 'setup' ? conflictCards() : '') + V[v]() + (v === 'home' || v === 'money' || v === 'plan' ? '<button class="main fab" data-act="tx">Add entry</button>' : '');
     for (const d of main.querySelectorAll('details')) d.open = open.has(d.dataset.key);
     chartObserver.disconnect();
     for (const [id, spec] of charts) if ($(id)) lineChart($(id), spec);
@@ -556,6 +606,8 @@
     else if (s.go) location.hash = s.go;
     else if (s.month) { ui.month = s.month; ui.q = ui.type = ''; location.hash = 'money'; }
     else if (s.shift) { ui.month = L.shiftMonth(ui.month, Number(s.shift)); render(); }
+    else if (s.plan) { ui.plan = L.shiftMonth(ui.plan, Number(s.plan)); render(); }
+    else if (s.copy) save([['plan', s.copy, raw('plan', L.shiftMonth(s.copy, -1))]], 'Plan copied', () => save([['plan', s.copy, null]], 'Put back'));
     else if (s.forgive !== undefined) change('loans', s.id, { ...raw('loans', s.id), forgiven: !!s.forgive }, s.forgive ? 'Written off. It no longer counts as yours.' : 'Counted as owed to you again');
     else if (s.drop) { const d = s.drop === 'pays' ? 'loans' : 'inv', r = raw(d, s.id); r[s.drop] = r[s.drop].filter(x => x.id !== s.sub); change(d, s.id, r, 'Deleted'); }
     else if (s.export) exportData(s.export);
@@ -578,7 +630,7 @@
     if (t.id === 'restore' && t.files[0]) {
       try {
         const file = JSON.parse(await t.files[0].text());
-        const list = Object.entries(file.docs || {}).filter(([d]) => /^(tx-\d{4}-\d{2}|loans|inv|prefs)$/.test(d))
+        const list = Object.entries(file.docs || {}).filter(([d]) => Merge.DOC.test(d))
           .flatMap(([d, x]) => Object.entries(x.items || {}).filter(([id, r]) => /^[\w-]+$/.test(id) && r && typeof r === 'object').map(([id, r]) => [d, id, r]));
         if (!list.length) throw new Error('empty');
         await save(list, `${list.length} records restored`);
@@ -626,7 +678,7 @@
     if (d.form) {
       if (!data.prefs) return;
       const [k, id] = d.form;
-      const exists = !id || data.tx.concat(data.loans, data.inv).some(x => x.id === id);
+      const exists = !id || k === 'plan' || (k === 'week' && data.plans[id.split('_')[0]]) || data.tx.concat(data.loans, data.inv).some(x => x.id === id);
       if (!F[k] || !exists) return;
       if (k === 'tx' && d.values.find(v => v[0] === 'f-type-1')?.[1]) F.tx(id, { type: 'in', switched: true }); else F[k](id || undefined);
     }

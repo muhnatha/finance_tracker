@@ -41,7 +41,12 @@
     live.onerror = () => onStatus('The tracker isn’t running on this computer any more. Start it again to continue.');
     return {
       where: 'computer', file: info.file,
-      async put(doc, items) { take(await post('api/put', { docs: { [doc]: { items } } })); },
+      async put(doc, items) {
+        const got = await post('api/put', { docs: { [doc]: { items } } });
+        // The page can be newer than the program that is still running, which drops kinds of record it doesn't know.
+        if (!got.docs[doc]) throw Object.assign(new Error('outdated'), { code: 'outdated' });
+        take(got);
+      },
       phoneLinks: async () => (await (await fetch('api/phone')).json()).links,
       setPhone: async on => (await post('api/phone', { on })).links,
       whenSynced(f) { onSynced = f; },

@@ -105,7 +105,7 @@ for (const hosted of [false, true]) {
 
     for (const width of [360, 720, 1200]) {
       await page.setViewportSize({ width, height: 800 });
-      for (const v of ['home', 'money', 'invest', 'lent', 'setup']) {
+      for (const v of ['home', 'money', 'plan', 'invest', 'lent', 'setup']) {
         await go(v);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${v} overflows at ${width}`);
       }

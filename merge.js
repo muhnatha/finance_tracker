@@ -4,7 +4,7 @@
 // the merged copy holds `theirs` until someone chooses, and the choice is returned beside it.
 (function (root) {
   'use strict';
-  const DOC = /^(tx-\d{4}-\d{2}|loans|inv|prefs)$/;
+  const DOC = /^(tx-\d{4}-\d{2}|loans|inv|plan|prefs)$/;
   const TX = /^tx-/;
   const LISTS = ['pays', 'moves', 'values'];
   const CASH = ['cash', 'since', 'sinceAt']; // one statement, never mixed from two sides
@@ -117,7 +117,7 @@
     return n;
   }
 
-  const api = { merge, resolve, clean, same, differing };
+  const api = { DOC, merge, resolve, clean, same, differing };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Merge = api;
 })(globalThis);

@@ -90,3 +90,29 @@ test('spending pace compares with the same day last month', () => {
   const q = L.pace(late, '2026-03-28');
   assert.deepEqual([q.counted, q.perDay, q.expected], [3, 20, 120]);
 });
+
+test('a plan shares what is left over the weeks', () => {
+  const out = (amount, date) => ({ type: 'out', amount, date, at: 1 });
+  const d = make({
+    plan: { items: { '2026-12': { income: 4000, save: 900, w1: 1000, n1: 'Rent', w2: null }, '2026-13': { income: 1 }, '2027-02': { income: 1000, save: 0, w5: 400 }, gone: null } },
+    'tx-2026-12': { items: { a: out(1100, '2026-12-07'), b: out(100, '2026-12-08'), c: { ...out(50, '2026-12-08'), type: 'in' } } },
+  });
+  const p = L.plan(d, '2026-12', '2026-12-10');
+  assert.deepEqual(p.weeks.map(w => [w.from, w.to, w.when]), [[1, 7, 'past'], [8, 14, 'now'], [15, 21, 'ahead'], [22, 28, 'ahead'], [29, 31, 'ahead']]);
+  assert.equal(p.weeks[0].left, -100);
+  // 2100 over 24 days, in whole rupiah, adding up exactly.
+  assert.deepEqual(p.weeks.map(w => w.limit), [1000, 612, 613, 612, 263]);
+  assert.deepEqual([p.limit, p.spent, p.left, p.gap, p.week.n, p.week.daysLeft], [3100, 1200, 1900, 0, 2, 5]);
+  // A short February has no week 5, and its limit isn't counted.
+  const feb = L.plan(d, '2027-02', '2026-12-10');
+  assert.deepEqual([feb.weeks.length, feb.limit, feb.week], [4, 1000, undefined]);
+  assert.equal(L.plan(d, '2026-11', '2026-12-10'), null);
+  assert.deepEqual(Object.keys(d.plans), ['2026-12', '2027-02']);
+  assert.equal(L.totals(d).all, 1000);
+});
+
+test('a plan whose weeks do not match the budget says by how much', () => {
+  const of = o => L.plan(make({ plan: { items: { '2027-02': { income: 100, save: 0, ...o } } } }), '2027-02', '2027-02-01');
+  assert.deepEqual([of({ w1: 150 }).gap, of({ w1: 150 }).weeks[1].limit], [50, 0]);
+  assert.equal(of({ w1: 10, w2: 10, w3: 10, w4: 10 }).gap, -60);
+});

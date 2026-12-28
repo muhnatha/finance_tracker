@@ -4,6 +4,8 @@
 //   tx-YYYY-MM  income and spending of that month
 //   loans       money lent to people
 //   inv         investments
+//   plan        one item per month, "YYYY-MM": income expected, how much of it to keep, and for each week a
+//               spending limit (w1 to w5, null = shared out) and a note (n1 to n5)
 //   prefs       one item, "main": currency and cash balance
 // A null item is a deleted one (saving merges, so a key cannot be dropped).
 (function (root) {
@@ -28,7 +30,7 @@
 
   // Turn stored documents into clean lists. Nothing in them is trusted to be well formed.
   function read(docs) {
-    const out = { tx: [], loans: [], inv: [], prefs: null };
+    const out = { tx: [], loans: [], inv: [], plans: {}, prefs: null };
     const entry = x => ({ id: str(x.id), date: day(x.date), at: num(x.at) });
     const items = d => Object.entries((d && d.items) || {}).filter(([, v]) => v && typeof v === 'object');
     for (const [name, doc] of Object.entries(docs)) {
@@ -51,6 +53,14 @@
             moves: list(v.moves).map(m => ({ ...entry(m), amount: num(m.amount), offCash: m.offCash === true })).sort(byTime),
             values: list(v.values).map(x => ({ ...entry(x), value: num(x.value) })).sort(byTime),
           });
+        }
+      } else if (name === 'plan') {
+        for (const [id, p] of items(doc)) {
+          if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(id)) continue;
+          out.plans[id] = {
+            income: Math.max(0, num(p.income)), save: Math.max(0, num(p.save)),
+            weeks: [1, 2, 3, 4, 5].map(i => ({ limit: typeof p['w' + i] === 'number' ? Math.max(0, num(p['w' + i])) : null, note: str(p['n' + i]) })),
+          };
         }
       } else if (name === 'prefs') {
         const p = doc && doc.items && doc.items.main;
@@ -148,6 +158,35 @@
       days: Array.from({ length: Math.max(daysIn(m), daysIn(prev)) }, (_, i) => ({ day: i + 1, now: i < day ? upTo(m, i + 1) : null, last: i < daysIn(prev) ? upTo(prev, i + 1) : null })),
     };
   }
+  // ---- The plan for a month. It is only compared with entries, and never changes a balance. ----
+  // Weeks are days 1-7, 8-14, 15-21, 22-28 and whatever is left. Weeks without a limit of their own share,
+  // by their number of days, what the others leave.
+  function plan(data, m, today) {
+    const p = data.plans[m];
+    if (!p) return null;
+    const last = daysIn(m), unit = 10 ** cur(data.prefs && data.prefs.currency)[1], pad = n => String(n).padStart(2, '0');
+    const weeks = p.weeks.map((w, i) => ({ ...w, n: i + 1, from: i * 7 + 1, to: Math.min(i * 7 + 7, last) })).filter(w => w.from <= last);
+    const budget = round(p.income - p.save), free = weeks.filter(w => w.limit === null), days = free.reduce((a, w) => a + w.to - w.from + 1, 0);
+    const rest = Math.max(0, round(budget - sum(weeks, w => w.limit || 0)));
+    let seen = 0, given = 0;
+    for (const w of weeks) {
+      w.shared = w.limit === null;
+      if (w.shared) {
+        // Rounded as a running total, so the weeks add up to exactly what there was.
+        seen += w.to - w.from + 1;
+        const upTo = seen === days ? rest : Math.floor((rest * seen / days) * unit) / unit;
+        w.limit = round(upTo - given); given = upTo;
+      }
+      const a = `${m}-${pad(w.from)}`, b = `${m}-${pad(w.to)}`;
+      w.spent = sum(data.tx.filter(t => t.type === 'out' && t.date >= a && t.date <= b), t => t.amount);
+      w.left = round(w.limit - w.spent);
+      w.when = b < today ? 'past' : a > today ? 'ahead' : 'now';
+      if (w.when === 'now') w.daysLeft = w.to - Number(today.slice(8)) + 1;
+    }
+    const limit = sum(weeks, w => w.limit), spent = sum(weeks, w => w.spent);
+    // gap: above 0 the weeks add up to more than the budget, below 0 some of it isn't in any week.
+    return { income: p.income, save: p.save, budget, weeks, limit, spent, left: round(limit - spent), gap: round(limit - budget), week: weeks.find(w => w.when === 'now') };
+  }
   function totals(data) {
     const c = cash(data), invest = sum(data.inv, v => valueAt(v)), lent = sum(data.loans, owed);
     return { cash: c, invest, lent, all: round(c + invest + lent) };
@@ -217,7 +256,7 @@
     return [['Date', 'Type', 'Amount', 'Category or name', 'Note'], ...rows].map(r => r.map(cell).join(',')).join('\n');
   }
 
-  const api = { CUR, cur, localDay, shiftMonth, read, repaid, remaining, owed, investedAt, valueAt, progress, history, cash, cashAt, worthAt, startDay, worthHistory, pace, totals, month, parseAmount, typeAmount, showAmount, csv, round, sum };
+  const api = { CUR, cur, localDay, shiftMonth, read, repaid, remaining, owed, investedAt, valueAt, progress, history, cash, cashAt, worthAt, startDay, worthHistory, pace, plan, totals, month, parseAmount, typeAmount, showAmount, csv, round, sum };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Logic = api;
 })(globalThis);

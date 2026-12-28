@@ -76,3 +76,16 @@ test('what arrives is cleaned', () => {
   assert.deepEqual(M.clean(bad), { loans: { items: { ok: {} } } });
   assert.deepEqual(M.clean(null), {});
 });
+
+test('a plan changed on both devices merges week by week', () => {
+  const p = o => ({ plan: { items: { '2026-12': { income: 100, save: 10, ...o } } } });
+  assert.deepEqual(M.clean(p()), p());
+  const { docs, conflicts } = M.merge(p({ w1: 5 }), p({ w1: null, n2: 'Rent' }), p({ w1: 5, w2: 40 }));
+  assert.deepEqual(docs.plan.items['2026-12'], { income: 100, save: 10, w1: null, w2: 40, n2: 'Rent' });
+  assert.equal(conflicts.length, 0);
+  // Planned separately on each before they ever met.
+  const both = M.merge({}, p({ w1: null }), p({ income: 200, w1: 7 }));
+  assert.deepEqual(both.conflicts, [{ doc: 'plan', id: '2026-12', mine: { income: 100 }, theirs: { income: 200 } }]);
+  assert.equal(both.docs.plan.items['2026-12'].w1, 7);
+  assert.equal(M.resolve(both.docs, both.conflicts[0], 'mine')[0][2].income, 100);
+});
