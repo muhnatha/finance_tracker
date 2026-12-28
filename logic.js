@@ -5,7 +5,8 @@
 //   loans       money lent to people
 //   inv         investments
 //   plan        one item per month, "YYYY-MM": income expected, how much of it to keep, and for each week a
-//               spending limit (w1 to w5, null = shared out) and a note (n1 to n5)
+//               spending limit (w1 to w5, null = shared out) a note (n1 to n5)
+//               and how the limit is split, one field per category ("c1 Food": amount, null = removed)
 //   prefs       one item, "main": currency and cash balance
 // A null item is a deleted one (saving merges, so a key cannot be dropped).
 (function (root) {
@@ -59,7 +60,8 @@
           if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(id)) continue;
           out.plans[id] = {
             income: Math.max(0, num(p.income)), save: Math.max(0, num(p.save)),
-            weeks: [1, 2, 3, 4, 5].map(i => ({ limit: typeof p['w' + i] === 'number' ? Math.max(0, num(p['w' + i])) : null, note: str(p['n' + i]) })),
+            weeks: [1, 2, 3, 4, 5].map(i => ({ limit: typeof p['w' + i] === 'number' ? Math.max(0, num(p['w' + i])) : null, note: str(p['n' + i]),
+              split: Object.entries(p).filter(([k, v]) => k.startsWith(`c${i} `) && num(v) > 0).map(([k, v]) => ({ cat: k.slice(3), amount: v })).sort((a, b) => b.amount - a.amount) })),
           };
         }
       } else if (name === 'prefs') {
@@ -178,14 +180,23 @@
         w.limit = round(upTo - given); given = upTo;
       }
       const a = `${m}-${pad(w.from)}`, b = `${m}-${pad(w.to)}`;
-      w.spent = sum(data.tx.filter(t => t.type === 'out' && t.date >= a && t.date <= b), t => t.amount);
+      const tx = data.tx.filter(t => t.type === 'out' && t.date >= a && t.date <= b);
+      w.spent = sum(tx, t => t.amount);
+      w.parts = w.split.map(x => { const spent = sum(tx.filter(t => t.cat === x.cat), t => t.amount); return { cat: x.cat, limit: x.amount, spent, left: round(x.amount - spent) }; });
+      // Spending in categories the split doesn't mention, and how much of the limit isn't split (below 0: too much is).
+      w.other = round(w.spent - sum(w.parts, x => x.spent));
+      w.unsplit = round(w.limit - sum(w.parts, x => x.limit));
       w.left = round(w.limit - w.spent);
       w.when = b < today ? 'past' : a > today ? 'ahead' : 'now';
       if (w.when === 'now') w.daysLeft = w.to - Number(today.slice(8)) + 1;
     }
     const limit = sum(weeks, w => w.limit), spent = sum(weeks, w => w.spent);
+    const cats = [...new Set(weeks.flatMap(w => w.split.map(x => x.cat)))].map(cat => {
+      const limit = sum(weeks.flatMap(w => w.split), x => (x.cat === cat ? x.amount : 0)), spent = sum(data.tx.filter(t => t.type === 'out' && t.cat === cat && t.date.slice(0, 7) === m), t => t.amount);
+      return { cat, limit, spent, left: round(limit - spent) };
+    }).sort((a, b) => b.limit - a.limit);
     // gap: above 0 the weeks add up to more than the budget, below 0 some of it isn't in any week.
-    return { income: p.income, save: p.save, budget, weeks, limit, spent, left: round(limit - spent), gap: round(limit - budget), week: weeks.find(w => w.when === 'now') };
+    return { income: p.income, save: p.save, budget, weeks, cats, limit, spent, left: round(limit - spent), gap: round(limit - budget), week: weeks.find(w => w.when === 'now') };
   }
   function totals(data) {
     const c = cash(data), invest = sum(data.inv, v => valueAt(v)), lent = sum(data.loans, owed);

@@ -89,3 +89,10 @@ test('a plan changed on both devices merges week by week', () => {
   assert.equal(both.docs.plan.items['2026-12'].w1, 7);
   assert.equal(M.resolve(both.docs, both.conflicts[0], 'mine')[0][2].income, 100);
 });
+
+test('a week split on both devices merges by category', () => {
+  const p = o => ({ plan: { items: { '2026-12': { income: 100, ...o } } } });
+  const { docs, conflicts } = M.merge(p({ 'c1 Food': 5, 'c1 Fun': 3 }), p({ 'c1 Food': 6, 'c1 Fun': null }), p({ 'c1 Food': 7, 'c1 Fun': 3, 'c1 Home': 9 }));
+  assert.deepEqual(docs.plan.items['2026-12'], { income: 100, 'c1 Food': 7, 'c1 Fun': null, 'c1 Home': 9 });
+  assert.deepEqual(conflicts, [{ doc: 'plan', id: '2026-12', mine: { 'c1 Food': 6 }, theirs: { 'c1 Food': 7 } }]);
+});

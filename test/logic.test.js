@@ -116,3 +116,15 @@ test('a plan whose weeks do not match the budget says by how much', () => {
   assert.deepEqual([of({ w1: 150 }).gap, of({ w1: 150 }).weeks[1].limit], [50, 0]);
   assert.equal(of({ w1: 10, w2: 10, w3: 10, w4: 10 }).gap, -60);
 });
+
+test('a week split into categories is compared with spending on each', () => {
+  const out = (amount, cat, date) => ({ type: 'out', amount, cat, date, at: 1 });
+  const d = make({
+    plan: { items: { '2027-02': { income: 4000, save: 0, w1: 1000, 'c1 Food': 600, 'c1 Eating out': 300, 'c1 Fun': null, 'c2 Food': 1200, 'c9 X': 5, 'c1 Bad': 'x' } } },
+    'tx-2027-02': { items: { a: out(700, 'Food', '2027-02-03'), b: out(50, 'Fun', '2027-02-04'), c: out(100, 'Food', '2027-02-08') } },
+  });
+  const p = L.plan(d, '2027-02', '2027-02-05'), [one, two, three] = p.weeks;
+  assert.deepEqual(one.parts, [{ cat: 'Food', limit: 600, spent: 700, left: -100 }, { cat: 'Eating out', limit: 300, spent: 0, left: 300 }]);
+  assert.deepEqual([one.other, one.unsplit, two.unsplit, three.parts], [50, 100, -200, []]);
+  assert.deepEqual(p.cats, [{ cat: 'Food', limit: 1800, spent: 800, left: 1000 }, { cat: 'Eating out', limit: 300, spent: 0, left: 300 }]);
+});

@@ -18,7 +18,8 @@ This opens the tracker at `http://localhost:4870`. Keep it running while you use
   (monthly is plenty). Between updates, the last value plus any money moved since is used.
   The percentage is the gain divided by everything you ever put in. It isn't a yearly rate.
 - **A plan** sets the income you expect in a month and how much of it to keep. The rest is shared out over the weeks
-  (days 1–7, 8–14, 15–21, 22–28 and the days left), or you set a week's limit yourself. Only spending counts against it,
+  (days 1–7, 8–14, 15–21, 22–28 and the days left), or you set a week's limit yourself. Each week's limit
+  can be split into categories, which are compared with what you spend on them. Only spending counts against it,
   and a plan never changes a balance.
 - **Cash** is the balance you entered, plus and minus everything dated after it. Correct it under Setup if it drifts.
 

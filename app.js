@@ -72,6 +72,18 @@
     chips: f => `<fieldset><legend>${h(f.label)}</legend><div class="chips">${f.options.map(([v, t], i) => `<label><input type="radio" id="f-${f.id}-${i}" name="${f.id}" value="${h(v)}" ${v === f.value ? 'checked' : ''} required>${h(t)}</label>`).join('')}</div></fieldset>`,
     check: f => `<label class="check"><input type="checkbox" id="f-${f.id}" ${f.value ? 'checked' : ''}><span>${h(f.label)}<span class="hint">${h(f.hint || '')}</span></span></label>`,
   };
+  const splitRow = (i, cat, value) => `<div class="part">${cat === null ? `<input id="f-name-${i}" maxlength="40" autocomplete="off" placeholder="What for" aria-label="What for">` : `<label for="f-part-${i}">${h(cat)}</label>`}<input id="f-part-${i}" class="money" inputmode="decimal" autocomplete="off" placeholder="0" value="${value ? h(L.showAmount(value, code)) : ''}" ${cat === null ? 'aria-label="Amount"' : `data-cat="${h(cat)}"`}></div>`;
+  FIELD.split = f => `<fieldset><legend>${h(f.label)}</legend><p id="splitleft" role="status"></p><div id="parts">${f.options.map((c, i) => splitRow(i, c, f.value[c])).join('')}</div><button type="button" class="text" id="addpart">Add something else</button></fieldset>`;
+  // { category: amount } as typed. A new name that matches a category in other capitals means that category.
+  function splitValues() {
+    const o = {}, names = [...dlg.querySelectorAll('#parts [data-cat]')].map(e => e.dataset.cat);
+    for (const row of dlg.querySelectorAll('.part')) {
+      const e = row.querySelector('.money'), amount = L.parseAmount(e.value, code), typed = row.querySelector('[id^=f-name]')?.value.trim().replace(/\s+/g, ' ');
+      const cat = e.dataset.cat ?? names.find(c => c.toLowerCase() === typed.toLowerCase()) ?? typed;
+      if (amount) o[cat] = L.round((o[cat] || 0) + amount);
+    }
+    return o;
+  }
   function openForm(f) {
     form = f;
     dlg.innerHTML = `<form class="stack" novalidate><h2 id="dlgtitle">${h(f.title)}</h2>${f.intro ? `<p class="soft">${h(f.intro)}</p>` : ''}
@@ -87,7 +99,8 @@
     const o = {};
     for (const x of form.fields) {
       const e = $('f-' + x.id);
-      if (x.type === 'chips') o[x.id] = dlg.querySelector(`[name="${x.id}"]:checked`)?.value || '';
+      if (x.type === 'split') o[x.id] = splitValues();
+      else if (x.type === 'chips') o[x.id] = dlg.querySelector(`[name="${x.id}"]:checked`)?.value || '';
       else if (x.type === 'check') o[x.id] = e.checked;
       else if (x.type === 'money') o[x.id] = L.parseAmount(e.value, code);
       else o[x.id] = e.value.trim();
@@ -112,10 +125,11 @@
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.fill) $(b.dataset.to).value = L.showAmount(Number(b.dataset.fill), code);
+    if (b.id === 'addpart') { const i = dlg.querySelectorAll('.part').length; $('parts').insertAdjacentHTML('beforeend', splitRow(i, null)); $('f-name-' + i).focus(); }
     if (b.id === 'formclose') dlg.close();
     if (b.id === 'formdel') { const f = form; dlg.close(); f.remove(); }
   });
-  dlg.addEventListener('close', () => { form = null; });
+  dlg.addEventListener('close', () => { if (!dlg.open) form = null; }); // another may have opened already
   dlg.addEventListener('submit', async e => {
     e.preventDefault();
     const f = form, v = formValues(), err = $('formerr');
@@ -138,7 +152,8 @@
   const catsFor = type => {
     const n = new Map();
     for (const t of data.tx) if (t.type === type) n.set(t.cat, (n.get(t.cat) || 0) + 1);
-    return [...new Set([...DEFAULT_CATS[type], ...n.keys()])].sort((a, b) => (n.get(b) || 0) - (n.get(a) || 0));
+    const planned = type === 'out' ? Object.values(data.plans).flatMap(p => p.weeks.flatMap(w => w.split.map(x => x.cat))) : [];
+    return [...new Set([...DEFAULT_CATS[type], ...n.keys(), ...planned])].sort((a, b) => (n.get(b) || 0) - (n.get(a) || 0));
   };
   const F = {
     tx(id, preset) {
@@ -271,15 +286,35 @@
       });
     },
     week(id) {
-      const [m, n] = id.split('_'), w = data.plans[m].weeks[n - 1];
+      const [m, i] = id.split('_'), n = Number(i), plan = data.plans[m], w = plan.weeks[n - 1], today = L.localDay();
+      // What this week gets when it has no limit of its own.
+      const share = L.plan({ ...data, plans: { [m]: { ...plan, weeks: plan.weeks.map(x => (x === w ? { ...x, limit: null } : x)) } } }, m, today).weeks[n - 1].limit;
+      const now = Object.fromEntries(w.split.map(x => [x.cat, x.amount]));
       openForm({
-        kind: ['week', id], title: `Week ${n}, ${weekDays(m, L.plan(data, m, L.localDay()).weeks[n - 1])}`,
+        kind: ['week', id], title: `Week ${n}, ${weekDays(m, L.plan(data, m, today).weeks[n - 1])}`,
         fields: [
-          { id: 'limit', type: 'money', label: 'Most to spend this week (optional)', optional: true, zero: true, value: w.limit ?? undefined, hint: 'Leave it empty to share out what the other weeks leave.' },
+          { id: 'limit', type: 'money', label: 'Most to spend this week (optional)', optional: true, zero: true, value: w.limit ?? undefined, hint: `Leave it empty to share out what the other weeks leave, now ${money(share)}.` },
+          { id: 'split', type: 'split', label: 'What it’s for', optional: true, options: [...new Set([...Object.keys(now), ...catsFor('out')])], value: now },
           { id: 'note', type: 'text', label: 'What’s coming up (optional)', value: w.note, optional: true, hint: 'Such as rent, a bill or a birthday.' },
+          ...(n < 4 ? [{ id: 'all', type: 'check', label: 'Use this split for the later weeks too', hint: 'Replaces the split they have. The short last week, from day 29, stays as it is.' }] : []),
         ],
-        submit: o => change('plan', m, { ...raw('plan', m), ['w' + n]: o.limitGiven ? o.limit : null, ['n' + n]: o.note }, `Week ${n} saved`),
+        change() { this.sync(); },
+        sync() {
+          const e = $('f-limit'), limit = e.value.trim() ? L.parseAmount(e.value, code) : share, left = L.round(limit - L.sum(Object.values(splitValues()), x => x)), t = $('splitleft');
+          t.textContent = left < 0 ? `${money(-left)} more than the ${money(limit)} for this week` : left ? `${money(left)} of ${money(limit)} still to split` : `All ${money(limit)} is split`;
+          t.className = left < 0 ? 'bad' : 'soft';
+        },
+        check: o => ('' in o.split ? 'Say what each amount is for.' : ''),
+        submit(o) {
+          const rec = { ...raw('plan', m), ['w' + n]: o.limitGiven ? o.limit : null, ['n' + n]: o.note };
+          for (let k = n; k <= (o.all ? 4 : n); k++) {
+            for (const f in rec) if (f.startsWith(`c${k} `)) rec[f] = null;
+            for (const c in o.split) rec[`c${k} ${c}`] = o.split[c];
+          }
+          return change('plan', m, rec, o.all ? `Weeks ${n} to 4 saved` : `Week ${n} saved`);
+        },
       });
+      form.sync();
     },
     cash() {
       openForm({
@@ -316,14 +351,14 @@
   // ---------- computer and phone ----------
   const LABEL = { amount: 'Amount', name: 'Name', date: 'Date', due: 'Expected back by', note: 'Note', cat: 'Category', type: 'Type', kind: 'Kind', forgiven: 'Written off', offCash: 'Left out of cash', currency: 'Currency',
     income: 'Expected income', save: 'Amount to keep', ...Object.fromEntries([1, 2, 3, 4, 5].flatMap(i => [['w' + i, `Week ${i} limit`], ['n' + i, `Week ${i} note`]])) };
-  const showField = (k, v) => (v === null || v === '' ? 'empty' : /^(amount|income|save|w\d)$/.test(k) ? money(v) : k === 'date' || k === 'due' ? date(String(v)) : k === 'type' ? (v === 'in' ? 'Income' : 'Spending') : typeof v === 'boolean' ? (v ? 'yes' : 'no') : String(v));
+  const showField = (k, v) => (v === null || v === '' ? 'empty' : /^(amount|income|save|w\d|c\d .+)$/.test(k) ? money(v) : k === 'date' || k === 'due' ? date(String(v)) : k === 'type' ? (v === 'in' ? 'Income' : 'Spending') : typeof v === 'boolean' ? (v ? 'yes' : 'no') : String(v));
   function conflictCards() {
     const list = store.conflicts?.() || [];
     if (!list.length) return '';
     return `<section class="band" style="padding-bottom:0"><h2>Changed on both devices</h2><p class="soft" style="margin:8px 0 16px">Everything else is merged. Choose which version to keep. Until you do, ${list.some(c => c.deleted) ? 'the computer’s version is used and deleted records are kept' : 'the computer’s version is used'}.</p>${list.map((c, i) => {
       const doc = c.doc === 'tx' ? data.tx : c.doc === 'loans' ? data.loans : c.doc === 'inv' ? data.inv : [];
       const rec = doc.find(x => x.id === c.id), what = c.doc === 'plan' ? `Plan for ${monthName(c.id)}` : c.doc === 'prefs' ? 'Settings' : rec ? rec.name || rec.note || rec.cat : 'A deleted record';
-      const side = s => (c.deleted ? (c.deleted === s ? 'Deleted' : 'Edited') : Object.entries(c[s]).map(([k, v]) => `${LABEL[k] || k}: ${showField(k, v)}`).join(', '));
+      const side = s => (c.deleted ? (c.deleted === s ? 'Deleted' : 'Edited') : Object.entries(c[s]).map(([k, v]) => `${LABEL[k] || k.replace(/^c(\d) /, 'Week $1, ')}: ${showField(k, v)}`).join(', '));
       return `<article class="record stack"><h3>${h(what)}</h3><div class="keys clash"><div><span class="soft">This phone</span><b>${h(side('mine'))}</b></div><div><span class="soft">Computer</span><b>${h(side('theirs'))}</b></div></div>
         <div class="row"><button data-keep="mine" data-i="${i}">Keep this phone’s</button><button data-keep="theirs" data-i="${i}">Keep the computer’s</button></div></article>`;
     }).join('')}</section>`;
@@ -472,16 +507,18 @@
       if (!p) return `<section class="field"><div class="band stack">${head}<p style="max-width:60ch">No plan for this month yet. Say what you expect to earn and how much of it to keep. The rest is shared out over the weeks, and what you spend counts against each week.</p>
         <div class="row"><button class="main" data-act="plan" data-id="${m}">Plan this month</button>${data.plans[prev] ? `<button data-copy="${m}">Copy the plan from ${h(monthName(prev, { month: 'long' }))}</button>` : ''}</div></div></section>`;
       const w = p.week, over = p.left < 0, behind = w ? -L.sum(p.weeks.filter(x => x.when === 'past'), x => x.left) : 0;
-      const goal = (name, got, want, colour) => `<li><span>${name}</span><span class="amt">${h(money(got))} of ${h(money(want))}</span><span class="track"><i style="width:${want ? Math.max(0, Math.min(100, (got / want) * 100)) : 0}%;background:var(--${colour})"></i></span></li>`;
+      const goal = (name, got, want, colour) => `<li><span>${h(name)}</span><span class="amt">${h(money(got))} of ${h(money(want))}</span><span class="track"><i style="width:${want ? Math.max(0, Math.min(100, (got / want) * 100)) : 0}%;background:var(--${colour})"></i></span></li>`;
+      const part = x => goal(x.cat, x.spent, x.limit, x.left < 0 ? 'bad' : 'orange');
+      const split = x => (x.parts.length ? `<details data-key="w${m}${x.n}" ${x.when === 'now' ? 'data-first="1"' : ''}><summary>${x.parts.length === 1 ? '1 part' : `${x.parts.length} parts`}${x.unsplit ? h(`, ${money(Math.abs(x.unsplit))} ${x.unsplit > 0 ? 'not split' : 'over the limit'}`) : ''}</summary><ul class="bars">${x.parts.map(part).join('')}</ul>${x.other ? `<p class="soft">${h(money(x.other))} spent on things outside the split.</p>` : ''}</details>` : `<button class="text" data-act="week" data-id="${m}_${x.n}">Split this week</button>`);
       return `<section class="field"><div class="band hero">${head}<div><p>${over ? 'Over the plan by' : m > now ? 'To spend' : m < now ? 'Left unspent' : 'Left to spend this month'}</p><p class="big">${h(money(Math.abs(p.left)))}</p>${w ? `<p style="margin-top:8px;font-weight:500">${w.left > 0 ? h(`${money(w.left)} left this week, ${w.daysLeft === 1 ? 'which ends today' : `about ${money(w.left / w.daysLeft, { maximumFractionDigits: 0 })} a day for ${w.daysLeft} days`}`) : w.left ? h(`This week is over its limit by ${money(-w.left)}`) : 'Nothing left for this week'}</p>` : ''}</div>
         <div class="keys">${[['Income expected', p.income], ['To keep', p.save], ['To spend', p.limit]].map(x => `<div><span class="soft">${x[0]}</span><b>${h(money(x[1]))}</b></div>`).join('')}</div>
         <div class="row"><button class="main" data-act="plan" data-id="${m}">Change plan</button></div></div></section>
         <section class="band cols"><div class="stack"><h2>Week by week</h2>
         ${p.gap > 0 ? `<p class="bad">Your weeks add up to ${h(money(p.gap))} more than you have to spend. Lower a week, or keep less.</p>` : p.gap < 0 ? `<p class="soft">${h(money(-p.gap))} isn’t in any week yet.</p>` : ''}
         ${behind > 0 && !over ? `<p>Earlier weeks went over by ${h(money(behind))} in all. Spend that much less in the weeks left to stay on plan.</p>` : ''}
-        <ul class="list">${p.weeks.map(x => `<li><button class="item week" data-act="week" data-id="${m}_${x.n}"${x.when === 'now' ? ' aria-current="true"' : ''}><b>Week ${x.n}${x.when === 'now' ? ' · now' : ''}</b><span class="amt">${h(money(x.limit))}</span><span class="soft">${h(weekDays(m, x))}${x.shared ? '' : ' · set by you'}</span><span class="soft amt">${x.when === 'ahead' && !x.spent ? '' : h(x.left < 0 ? `${money(-x.left)} over` : `${money(x.left)} left`)}</span><span class="track"><i style="width:${filled(x)}%;background:var(--${x.left < 0 ? 'bad' : 'orange'})"></i></span>${x.spent ? `<span class="soft">${h(money(x.spent))} spent</span>` : ''}${x.note ? `<span class="note">${h(x.note)}</span>` : ''}</button></li>`).join('')}</ul><p class="soft">Tap a week to set its limit or note what’s coming up.</p></div>
+        <ul class="list">${p.weeks.map(x => `<li><button class="item week" data-act="week" data-id="${m}_${x.n}"${x.when === 'now' ? ' aria-current="true"' : ''}><b>Week ${x.n}${x.when === 'now' ? ' · now' : ''}</b><span class="amt">${h(money(x.limit))}</span><span class="soft">${h(weekDays(m, x))}${x.shared ? '' : ' · set by you'}</span><span class="soft amt">${x.when === 'ahead' && !x.spent ? '' : h(x.left < 0 ? `${money(-x.left)} over` : `${money(x.left)} left`)}</span><span class="track"><i style="width:${filled(x)}%;background:var(--${x.left < 0 ? 'bad' : 'orange'})"></i></span>${x.spent ? `<span class="soft">${h(money(x.spent))} spent</span>` : ''}${x.note ? `<span class="note">${h(x.note)}</span>` : ''}</button>${split(x)}</li>`).join('')}</ul><p class="soft">Tap a week to set its limit, split it or note what’s coming up.</p></div>
         <div class="stack"><h2>${m > now ? 'Your goals' : 'How it’s going'}</h2><ul class="bars">${goal('Income', real.income, p.income, 'blue')}${p.save ? goal('Kept', real.left, p.save, 'blue') : ''}${goal('Spending', p.spent, p.limit, over ? 'bad' : 'orange')}</ul>
-        ${m === now && p.save ? '<p class="soft">Kept is income minus spending so far, so it falls as the month goes on.</p>' : ''}</div></section>`;
+        ${m === now && p.save ? '<p class="soft">Kept is income minus spending so far, so it falls as the month goes on.</p>' : ''}${p.cats.length ? `<h2 style="margin-top:36px">What it’s for, all weeks</h2><ul class="bars">${p.cats.map(part).join('')}</ul>` : ''}</div></section>`;
     },
     invest() {
       if (!data.inv.length) return `<section class="field"><div class="band stack"><h1>See if your investments are growing</h1><p style="max-width:60ch">You only need two numbers: what you put in, and what it’s worth now. About once a month, open the app where you hold it, read the total and enter it here. The gain or loss and the chart follow from that.</p><button class="main" data-act="inv">Add an investment</button></div></section>`;
@@ -589,10 +626,10 @@
     document.querySelector('nav').hidden = false;
     code = L.CUR[data.prefs.currency] ? data.prefs.currency : 'USD';
     const v = view(), act = document.activeElement, focus = main.contains(act) ? act.id : '', caret = focus && act.type === 'search' ? act.selectionStart : null;
-    const open = new Set([...main.querySelectorAll('details[open]')].map(d => d.dataset.key));
+    const had = [...main.querySelectorAll('details')], open = new Set(had.filter(d => d.open).map(d => d.dataset.key)), known = new Set(had.map(d => d.dataset.key));
     charts = [];
     main.innerHTML = (v === 'home' || v === 'setup' ? conflictCards() : '') + V[v]() + (v === 'home' || v === 'money' || v === 'plan' ? '<button class="main fab" data-act="tx">Add entry</button>' : '');
-    for (const d of main.querySelectorAll('details')) d.open = open.has(d.dataset.key);
+    for (const d of main.querySelectorAll('details')) d.open = open.has(d.dataset.key) || (!!d.dataset.first && !known.has(d.dataset.key));
     chartObserver.disconnect();
     for (const [id, spec] of charts) if ($(id)) lineChart($(id), spec);
     for (const a of document.querySelectorAll('nav a')) a.getAttribute('href') === '#' + v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
