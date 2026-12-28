@@ -61,6 +61,8 @@ ul{list-style:none;margin:0;padding:0}
 .week{row-gap:3px;padding-block:14px}.week .track{margin-block:4px}.week .amt.soft{font-weight:400}.week .note{grid-column:1/-1;font-size:15px}.week[aria-current] b{font-weight:700}
 .list li>details,.list li>.text{margin-bottom:10px}.list li>.text{padding-left:0}
 .part{display:grid;grid-template-columns:1fr minmax(0,170px);gap:12px;align-items:center;padding-block:4px}.part:has([id^=f-name]){grid-template-columns:1fr 1fr}.part input{margin:0}.part label{overflow-wrap:anywhere}.part input.money{font-size:18px;min-height:48px;text-align:end}
+.track.tint,.tile .track.tint{background:color-mix(in srgb,var(--c) 20%,var(--bg))}.track.tint i{background:var(--c)}
+.state{font-size:14px;color:var(--soft)}.state::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px;background:var(--c)}.bars .state{grid-column:1/-1}summary .state{margin-left:12px}
 .pick{display:grid;grid-template-columns:2fr 1fr;gap:12px;max-width:440px}
 .dayhead{font-size:14px;font-weight:600;padding:22px 0 6px;color:var(--soft)}
 .record{border-top:1px solid var(--ink);padding-block:24px}
